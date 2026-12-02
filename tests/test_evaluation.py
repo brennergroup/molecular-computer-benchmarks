@@ -1,0 +1,358 @@
+"""Tests for end-to-end benchmark evaluation, metrics, TTS99, RNGs, and JSON I/O."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from mcb.decoding.binary import (
+    FinalMajorityDecoder,
+    FinalRatioSoftDecoder,
+    TailMeanRatioSoftDecoder,
+)
+from mcb.decoding.registry import resolve_decoder
+from mcb.evaluation.benchmark import evaluate_submission
+from mcb.evaluation.metrics import build_instance_report, compute_tts99
+from mcb.io.serialization import (
+    load_report_dict,
+    load_sat3_suite,
+    save_report,
+    save_sat3_suite,
+)
+from mcb.problems.base import BenchmarkSuite
+from mcb.problems.sat3 import SAT3Instance, SAT3Problem, SAT3Readout
+from mcb.types import (
+    BatchEvaluation,
+    DecodedBatch,
+    SimConfig,
+    SimStats,
+    ValidationConfig,
+)
+from tests.fixtures_submissions import (
+    DeadNetworkSATCompiler,
+    ToyCustomKineticsSATCompiler,
+    ToyMassActionSATCompiler,
+)
+
+
+class _EnsembleMeanDecoder:
+    """Custom ensemble decoder pooling across replicates (``replicate_ids=None``)."""
+
+    name: str = "ensemble_mean"
+    requires_trajectory: bool = False
+
+    def decode(
+        self,
+        results,
+        readout: SAT3Readout,
+        *,
+        rng: np.random.Generator | None = None,
+        T: float | None = None,
+    ) -> DecodedBatch[np.ndarray]:
+        del rng, T
+        x_t, x_f = readout.extract(results)
+        mean_t = np.mean(x_t[:, -1, :], axis=0)
+        mean_f = np.mean(x_f[:, -1, :], axis=0)
+        assignments = (mean_t > mean_f)[None, :]
+        return DecodedBatch(assignments=assignments, replicate_ids=None)
+
+
+class TestEndToEndEvaluation:
+    """Tests for evaluate_submission across hard, soft+threshold, soft+sampler, and ensemble."""
+
+    def test_evaluate_submission_all_decoder_modes(
+        self,
+        sat3_problem: SAT3Problem,
+        small_sat3_suite: BenchmarkSuite[SAT3Instance],
+        toy_mass_action_compiler: ToyMassActionSATCompiler,
+        toy_custom_kinetics_compiler: ToyCustomKineticsSATCompiler,
+    ) -> None:
+        sim_cfg = SimConfig(T=2.0, max_steps=100, n_replicates=4, sim_seed=3)
+
+        # 1. Hard decoder
+        rep_hard = evaluate_submission(
+            compiler=toy_mass_action_compiler,
+            problem=sat3_problem,
+            suite=small_sat3_suite,
+            decoder=FinalMajorityDecoder(),
+            sim_config=sim_cfg,
+        )
+        assert rep_hard.submission_name == "toy_mass_action"
+        assert rep_hard.decoder_name == "final_majority"
+        assert len(rep_hard.instance_reports) == len(small_sat3_suite.instances)
+        assert all(r.n_assignments == 4 for r in rep_hard.instance_reports)
+
+        # 2. Soft + threshold
+        dec_thresh = resolve_decoder("final_ratio", discretizer="threshold")
+        rep_thresh = evaluate_submission(
+            compiler=toy_custom_kinetics_compiler,
+            problem=sat3_problem,
+            suite=small_sat3_suite,
+            decoder=dec_thresh,
+            sim_config=sim_cfg,
+        )
+        assert rep_thresh.decoder_name == "final_ratio+threshold"
+        assert all(r.n_assignments == 4 for r in rep_thresh.instance_reports)
+
+        # 3. Soft + sampler (TailMeanRatioSoftDecoder auto-enables trajectory)
+        dec_samp = resolve_decoder("tail_mean_ratio", discretizer="sample", n_samples=3)
+        assert dec_samp.requires_trajectory is True
+        rep_samp = evaluate_submission(
+            compiler=toy_mass_action_compiler,
+            problem=sat3_problem,
+            suite=small_sat3_suite,
+            decoder=dec_samp,
+            sim_config=sim_cfg,
+            decode_seed=5,
+        )
+        assert rep_samp.decoder_name == "tail_mean_ratio+sample"
+        assert all(r.n_assignments == 12 for r in rep_samp.instance_reports)
+        assert all(
+            r.sim_stats.mean_steps is not None for r in rep_samp.instance_reports
+        )
+
+        # 4. Custom ensemble decoder (replicate_ids=None)
+        rep_ens = evaluate_submission(
+            compiler=toy_mass_action_compiler,
+            problem=sat3_problem,
+            suite=small_sat3_suite,
+            decoder=_EnsembleMeanDecoder(),
+            sim_config=sim_cfg,
+        )
+        assert rep_ens.decoder_name == "ensemble_mean"
+        assert all(r.n_assignments == 1 for r in rep_ens.instance_reports)
+
+        # Verify soft decoders themselves instantiate cleanly
+        assert isinstance(FinalRatioSoftDecoder().name, str)
+        assert isinstance(TailMeanRatioSoftDecoder().name, str)
+
+
+class TestAbstentionAndTTS99:
+    """Tests for unconditional abstention scoring and fair TTS99 calculations."""
+
+    def test_abstention_cannot_inflate_mean_score_or_solve_rate(
+        self, small_sat3_instance: SAT3Instance
+    ) -> None:
+        sim_cfg = SimConfig(T=10.0, max_steps=100, n_replicates=4)
+        sim_stats = SimStats(
+            n_species=6,
+            n_reactions=6,
+            total_initial_molecules=30.0,
+            n_replicates=4,
+            overflow_rate=0.0,
+            mean_final_time=10.0,
+            mean_steps=None,
+            wall_time_s=0.01,
+        )
+        assigns = np.zeros((4, 3), dtype=bool)
+
+        # 1 valid solved (score=1.0), 3 invalid (even with high raw score=1.0, 0.9, 0.8)
+        decoded_partial = DecodedBatch(
+            assignments=assigns,
+            replicate_ids=np.arange(4),
+            valid=np.array([True, False, False, False]),
+        )
+        eval_partial = BatchEvaluation(
+            is_solved=np.array([True, True, False, False]),
+            score=np.array([1.0, 1.0, 0.9, 0.8]),
+        )
+        report = build_instance_report(
+            small_sat3_instance, sim_stats, sim_cfg, decoded_partial, eval_partial
+        )
+        assert report.valid_rate == pytest.approx(0.25)
+        assert report.solve_rate == pytest.approx(0.25)
+        assert report.mean_score == pytest.approx(0.25)  # (1.0 + 0 + 0 + 0) / 4
+        assert report.mean_score_valid == pytest.approx(1.0)
+        assert report.best_score == pytest.approx(1.0)
+
+        # 0 valid assignments -> mean_score_valid is None, best_score == 0.0, tts99 is None
+        decoded_none_valid = DecodedBatch(
+            assignments=assigns,
+            replicate_ids=np.arange(4),
+            valid=np.zeros(4, dtype=bool),
+        )
+        report_none = build_instance_report(
+            small_sat3_instance, sim_stats, sim_cfg, decoded_none_valid, eval_partial
+        )
+        assert report_none.valid_rate == 0.0
+        assert report_none.solve_rate == 0.0
+        assert report_none.mean_score == 0.0
+        assert report_none.mean_score_valid is None
+        assert report_none.best_score == 0.0
+        assert report_none.tts99 is None
+
+    def test_dead_network_invalid_ties_end_to_end_abstention(
+        self,
+        sat3_problem: SAT3Problem,
+        small_sat3_instance: SAT3Instance,
+        dead_network_compiler: DeadNetworkSATCompiler,
+    ) -> None:
+        suite = BenchmarkSuite(
+            name="dead_suite",
+            problem_name="3sat",
+            instances=(small_sat3_instance,),
+        )
+        report = evaluate_submission(
+            compiler=dead_network_compiler,
+            problem=sat3_problem,
+            suite=suite,
+            decoder=FinalMajorityDecoder(tie_policy="invalid"),
+            sim_config=SimConfig(T=5.0, max_steps=10, n_replicates=4, sim_seed=0),
+        )
+        inst_rep = report.instance_reports[0]
+        assert inst_rep.valid_rate == 0.0
+        assert inst_rep.solve_rate == 0.0
+        assert inst_rep.mean_score == 0.0
+        assert inst_rep.mean_score_valid is None
+        assert inst_rep.best_score == 0.0
+        assert inst_rep.tts99 is None
+
+    def test_tts99_formula_and_ensemble_scaling(
+        self, small_sat3_instance: SAT3Instance
+    ) -> None:
+        assert compute_tts99(0.0, 10.0) is None
+        assert compute_tts99(-0.5, 10.0) is None
+        assert compute_tts99(1.0, 10.0) == 10.0
+        expected_half = 10.0 * math.ceil(math.log(0.01) / math.log(0.5))
+        assert compute_tts99(0.5, 10.0) == pytest.approx(expected_half)
+
+        sim_cfg = SimConfig(T=12.0, max_steps=100, n_replicates=5)
+        sim_stats = SimStats(
+            n_species=6,
+            n_reactions=6,
+            total_initial_molecules=30.0,
+            n_replicates=5,
+            overflow_rate=0.0,
+            mean_final_time=12.0,
+            mean_steps=None,
+            wall_time_s=0.01,
+        )
+        # Per-replicate (replicate_ids != None): effective_time = T = 12.0
+        rep_per = build_instance_report(
+            small_sat3_instance,
+            sim_stats,
+            sim_cfg,
+            DecodedBatch(
+                assignments=np.ones((5, 3), dtype=bool),
+                replicate_ids=np.arange(5),
+            ),
+            BatchEvaluation(
+                is_solved=np.ones(5, dtype=bool),
+                score=np.ones(5, dtype=np.float64),
+            ),
+        )
+        assert rep_per.tts99 == pytest.approx(12.0)
+
+        # Ensemble (replicate_ids=None): effective_time = n_replicates * T = 60.0
+        rep_ens = build_instance_report(
+            small_sat3_instance,
+            sim_stats,
+            sim_cfg,
+            DecodedBatch(assignments=np.ones((1, 3), dtype=bool), replicate_ids=None),
+            BatchEvaluation(
+                is_solved=np.ones(1, dtype=bool),
+                score=np.ones(1, dtype=np.float64),
+            ),
+        )
+        assert rep_ens.tts99 == pytest.approx(60.0)
+
+
+class TestRNGIndependenceAndSerialization:
+    """Tests for per-instance RNG independence and JSON roundtrips."""
+
+    def test_per_instance_rng_independence_on_identical_instances(
+        self,
+        sat3_problem: SAT3Problem,
+        small_sat3_instance: SAT3Instance,
+        toy_mass_action_compiler: ToyMassActionSATCompiler,
+    ) -> None:
+        inst_0 = SAT3Instance(
+            instance_id="clone_0",
+            n_vars=small_sat3_instance.n_vars,
+            clauses=small_sat3_instance.clauses.copy(),
+        )
+        inst_1 = SAT3Instance(
+            instance_id="clone_1",
+            n_vars=small_sat3_instance.n_vars,
+            clauses=small_sat3_instance.clauses.copy(),
+        )
+        suite = BenchmarkSuite(
+            name="clones",
+            problem_name="3sat",
+            instances=(inst_0, inst_1),
+        )
+        sim_cfg = SimConfig(T=5.0, max_steps=200, n_replicates=16, sim_seed=11)
+        dec = FinalMajorityDecoder(tie_policy="random")
+
+        rep_a = evaluate_submission(
+            toy_mass_action_compiler,
+            sat3_problem,
+            suite,
+            dec,
+            sim_config=sim_cfg,
+            decode_seed=22,
+        )
+        rep_b = evaluate_submission(
+            toy_mass_action_compiler,
+            sat3_problem,
+            suite,
+            dec,
+            sim_config=sim_cfg,
+            decode_seed=22,
+        )
+
+        # Deterministic across identical runs
+        assert (
+            rep_a.instance_reports[0].solve_rate == rep_b.instance_reports[0].solve_rate
+        )
+        assert (
+            rep_a.instance_reports[1].solve_rate == rep_b.instance_reports[1].solve_rate
+        )
+        # Distinct RNG streams per instance index (trajectory steps differ)
+        assert (
+            rep_a.instance_reports[0].mean_score != rep_a.instance_reports[1].mean_score
+            or rep_a.instance_reports[0].solve_rate
+            != rep_a.instance_reports[1].solve_rate
+        )
+
+    def test_json_report_and_suite_roundtrips(
+        self,
+        tmp_path: Path,
+        sat3_problem: SAT3Problem,
+        small_sat3_suite: BenchmarkSuite[SAT3Instance],
+        toy_mass_action_compiler: ToyMassActionSATCompiler,
+    ) -> None:
+        suite_path = tmp_path / "suite.json"
+        save_sat3_suite(small_sat3_suite, suite_path)
+        loaded_suite = load_sat3_suite(suite_path)
+        assert loaded_suite.name == small_sat3_suite.name
+        assert loaded_suite.problem_name == small_sat3_suite.problem_name
+        assert loaded_suite.metadata == small_sat3_suite.metadata
+        for orig, loaded in zip(
+            small_sat3_suite.instances, loaded_suite.instances, strict=True
+        ):
+            assert orig.instance_id == loaded.instance_id
+            assert orig.n_vars == loaded.n_vars
+            assert np.array_equal(orig.clauses, loaded.clauses)
+
+        report = evaluate_submission(
+            compiler=toy_mass_action_compiler,
+            problem=sat3_problem,
+            suite=loaded_suite,
+            decoder=FinalMajorityDecoder(),
+            sim_config=SimConfig(T=1.0, max_steps=50, n_replicates=3, sim_seed=0),
+            validation_config=ValidationConfig(),
+        )
+        report_path = tmp_path / "report.json"
+        save_report(report, report_path)
+        report_dict = load_report_dict(report_path)
+
+        assert report_dict["problem_name"] == "3sat"
+        assert report_dict["suite_name"] == small_sat3_suite.name
+        assert report_dict["submission_name"] == "toy_mass_action"
+        assert report_dict["decoder_name"] == "final_majority"
+        assert len(report_dict["instance_reports"]) == len(small_sat3_suite.instances)
+        assert report_dict["summary"]["n_instances"] == len(small_sat3_suite.instances)
