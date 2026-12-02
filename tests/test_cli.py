@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -12,12 +11,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _run_mcb(*args: str) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
-    env["JAX_PLATFORMS"] = "cpu"
     return subprocess.run(
         ["uv", "run", "mcb", *args],
         cwd=REPO_ROOT,
-        env=env,
         capture_output=True,
         text=True,
         check=False,

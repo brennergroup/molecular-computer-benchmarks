@@ -22,23 +22,23 @@ evaluations with `mcb`.
 Run the Python quickstart comparison:
 
 ```bash
-JAX_PLATFORMS=cpu uv run python examples/run_quickstart.py
+uv run python examples/run_quickstart.py
 ```
 
 Validate and evaluate via the CLI (`mcb`):
 
 ```bash
-JAX_PLATFORMS=cpu uv run mcb validate \
+uv run mcb validate \
   --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler \
   --n-vars 5 --alpha 3.0 --n-instances 3
 
-JAX_PLATFORMS=cpu uv run mcb eval \
+uv run mcb eval \
   --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler \
   --n-vars 5 --alpha 3.0 --n-instances 5 \
   --n-replicates 16 --T 30.0 --max-steps 500 \
   --decoder final_majority
 
-JAX_PLATFORMS=cpu uv run mcb eval \
+uv run mcb eval \
   --submission examples/custom_kinetics_sat.py:HillWalkSATCompiler \
   --n-vars 5 --alpha 3.0 --n-instances 3 \
   --n-replicates 8 --T 10.0 --max-steps 300 \
