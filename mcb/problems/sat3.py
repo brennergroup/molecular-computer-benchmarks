@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import stochastix as stx
 
@@ -183,27 +185,27 @@ class SAT3Readout:
         """Return flattened tuple of all 2 * n_vars readout species names."""
         return tuple(name for pair in self.var_species for name in pair)
 
-    def extract(self, results: stx.SimulationResults) -> tuple[np.ndarray, np.ndarray]:
+    def extract(self, results: stx.SimulationResults) -> tuple[jax.Array, jax.Array]:
         """Extract (x_true, x_false) trajectory arrays of shape (..., n_t, n_vars)."""
         if results.species is None:
             raise ValueError("results.species must not be None to extract readout")
 
         species_index = {name: i for i, name in enumerate(results.species)}
         try:
-            true_idx = np.array(
+            true_idx = jnp.array(
                 [species_index[t_name] for t_name, _ in self.var_species],
-                dtype=np.intp,
+                dtype=jnp.int32,
             )
-            false_idx = np.array(
+            false_idx = jnp.array(
                 [species_index[f_name] for _, f_name in self.var_species],
-                dtype=np.intp,
+                dtype=jnp.int32,
             )
         except KeyError as exc:
             raise ValueError(
                 f"Readout species {exc.args[0]!r} not found in simulation results"
             ) from exc
 
-        x = np.asarray(results.x)
+        x = jnp.asarray(results.x)
         return x[..., true_idx], x[..., false_idx]
 
 
@@ -259,10 +261,10 @@ class SAT3Problem:
     def evaluate_batch(
         self,
         instance: SAT3Instance,
-        assignments: np.ndarray | Any,
+        assignments: jax.Array | np.ndarray | Any,
     ) -> BatchEvaluation:
         """Evaluate a batch of boolean assignments of shape (n_assignments, n_vars)."""
-        arr = np.asarray(assignments, dtype=bool)
+        arr = jnp.asarray(assignments, dtype=jnp.bool_)
         if arr.ndim != 2:
             raise ValueError(
                 f"assignments must be 2D with shape (n_assignments, n_vars), "
@@ -278,29 +280,29 @@ class SAT3Problem:
 
         if n_clauses == 0:
             return BatchEvaluation(
-                is_solved=np.ones(n_assignments, dtype=bool),
-                score=np.ones(n_assignments, dtype=np.float64),
+                is_solved=jnp.ones(n_assignments, dtype=jnp.bool_),
+                score=jnp.ones(n_assignments, dtype=jnp.float32),
                 extra={
-                    "clauses_satisfied": np.zeros(n_assignments, dtype=np.int32),
+                    "clauses_satisfied": jnp.zeros(n_assignments, dtype=jnp.int32),
                 },
             )
 
         if n_assignments == 0:
             return BatchEvaluation(
-                is_solved=np.empty(0, dtype=bool),
-                score=np.empty(0, dtype=np.float64),
-                extra={"clauses_satisfied": np.empty(0, dtype=np.int32)},
+                is_solved=jnp.empty(0, dtype=jnp.bool_),
+                score=jnp.empty(0, dtype=jnp.float32),
+                extra={"clauses_satisfied": jnp.empty(0, dtype=jnp.int32)},
             )
 
-        clauses = instance.clauses
-        var_idx = np.abs(clauses) - 1
+        clauses = jnp.asarray(instance.clauses, dtype=jnp.int32)
+        var_idx = jnp.abs(clauses) - 1
         is_positive = clauses > 0
 
         lit_vals = arr[:, var_idx]
-        clause_sat = np.any(lit_vals == is_positive[None, :, :], axis=-1)
-        clauses_satisfied = np.sum(clause_sat, axis=-1, dtype=np.int32)
+        clause_sat = jnp.any(lit_vals == is_positive[None, :, :], axis=-1)
+        clauses_satisfied = jnp.sum(clause_sat, axis=-1, dtype=jnp.int32)
         is_solved = clauses_satisfied == n_clauses
-        score = clauses_satisfied.astype(np.float64) / float(n_clauses)
+        score = clauses_satisfied.astype(jnp.float32) / float(n_clauses)
 
         return BatchEvaluation(
             is_solved=is_solved,

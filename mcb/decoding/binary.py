@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from typing import Literal
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import stochastix as stx
@@ -20,14 +22,14 @@ from mcb.types import DecodedBatch
 def _extract_pair(
     results: stx.SimulationResults,
     readout: BinaryPairReadout,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Validate ``readout`` and extract batched ``(x_true, x_false)`` arrays."""
+) -> tuple[jax.Array, jax.Array]:
+    """Validate ``readout`` and extract batched ``(x_true, x_false)`` JAX arrays."""
     if not isinstance(readout, BinaryPairReadout):
         raise TypeError(f"Expected a BinaryPairReadout, got {type(readout).__name__}")
 
     x_t, x_f = readout.extract(results)
-    x_t_arr = np.asarray(x_t)
-    x_f_arr = np.asarray(x_f)
+    x_t_arr = jnp.asarray(x_t)
+    x_f_arr = jnp.asarray(x_f)
     if x_t_arr.shape != x_f_arr.shape:
         raise ValueError(
             f"Readout extracted mismatched shapes {x_t_arr.shape} vs {x_f_arr.shape}"
@@ -46,6 +48,12 @@ def _extract_pair(
     return x_t_arr, x_f_arr
 
 
+def _safe_ratio(numerator: jax.Array, denominator: jax.Array) -> jax.Array:
+    """Compute ``numerator / denominator`` with safe ``0/0 -> 0.5`` and clean grads."""
+    safe_den = jnp.where(denominator > 0.0, denominator, 1.0)
+    return jnp.where(denominator > 0.0, numerator / safe_den, 0.5)
+
+
 class FinalMajorityDecoder:
     """Hard decoder comparing final true vs. false species counts per replicate."""
 
@@ -59,9 +67,9 @@ class FinalMajorityDecoder:
         results: stx.SimulationResults,
         readout: BinaryPairReadout,
         *,
-        rng: np.random.Generator | None = None,
+        key: jax.Array | None = None,
         T: float | None = None,
-    ) -> DecodedBatch[np.ndarray]:
+    ) -> DecodedBatch[jax.Array]:
         """Decode final-timepoint majority vote across paired species."""
         del T
         x_t, x_f = _extract_pair(results, readout)
@@ -69,8 +77,8 @@ class FinalMajorityDecoder:
         f_end = x_f[:, -1, :]
         base_true = t_end > f_end
         ties = t_end == f_end
-        assignments, valid = resolve_binary_ties(base_true, ties, self.tie_policy, rng)
-        replicate_ids = np.arange(x_t.shape[0])
+        assignments, valid = resolve_binary_ties(base_true, ties, self.tie_policy, key)
+        replicate_ids = jnp.arange(x_t.shape[0], dtype=jnp.int32)
         return DecodedBatch(
             assignments=assignments,
             replicate_ids=replicate_ids,
@@ -94,14 +102,14 @@ class FinalRatioSoftDecoder:
         readout: BinaryPairReadout,
         *,
         T: float | None = None,
-    ) -> np.ndarray:
+    ) -> jax.Array:
         """Compute final-state true-to-total ratios per replicate and variable."""
         del T
         x_t, x_f = _extract_pair(results, readout)
-        t_end = x_t[:, -1, :].astype(np.float64)
-        f_end = x_f[:, -1, :].astype(np.float64)
-        total = t_end + f_end
-        return np.where(total > 0.0, t_end / np.where(total > 0.0, total, 1.0), 0.5)
+        dtype = jnp.result_type(x_t.dtype, x_f.dtype, jnp.float32)
+        t_end = x_t[:, -1, :].astype(dtype)
+        f_end = x_f[:, -1, :].astype(dtype)
+        return _safe_ratio(t_end, t_end + f_end)
 
     def __repr__(self) -> str:
         return "FinalRatioSoftDecoder()"
@@ -110,7 +118,12 @@ class FinalRatioSoftDecoder:
 class TailMeanRatioSoftDecoder:
     """Soft decoder computing ``mean(x_T) / (mean(x_T) + mean(x_F))`` over a tail grid."""
 
-    def __init__(self, tail_fraction: float = 0.2, n_grid: int = 20) -> None:
+    def __init__(
+        self,
+        tail_fraction: float = 0.2,
+        n_grid: int = 20,
+        time_kernel_bw: float | jax.Array | Literal["adaptive"] = 0,
+    ) -> None:
         if isinstance(tail_fraction, bool) or not isinstance(
             tail_fraction, (int, float, np.floating, np.integer)
         ):
@@ -130,6 +143,7 @@ class TailMeanRatioSoftDecoder:
 
         self.tail_fraction: float = frac
         self.n_grid: int = grid_size
+        self.time_kernel_bw = time_kernel_bw
         self.name: str = "tail_mean_ratio"
         self.requires_trajectory: bool = True
 
@@ -139,7 +153,7 @@ class TailMeanRatioSoftDecoder:
         readout: BinaryPairReadout,
         *,
         T: float | None = None,
-    ) -> np.ndarray:
+    ) -> jax.Array:
         """Interpolate over the tail window and compute mean true-to-total ratios."""
         if not isinstance(readout, BinaryPairReadout):
             raise TypeError(
@@ -147,33 +161,40 @@ class TailMeanRatioSoftDecoder:
             )
 
         if T is not None:
-            if isinstance(T, bool) or not (
-                isinstance(T, (int, float, np.integer, np.floating))
-                and math.isfinite(float(T))
-                and float(T) >= 0.0
-            ):
-                raise ValueError(f"T must be finite and >= 0, got {T!r}")
-            t_end = float(T)
+            if isinstance(T, jax.core.Tracer):
+                t_end: float | jax.Array = T
+            else:
+                if isinstance(T, bool) or not (
+                    isinstance(T, (int, float, np.integer, np.floating, jax.Array))
+                    and math.isfinite(float(T))
+                    and float(T) >= 0.0
+                ):
+                    raise ValueError(f"T must be finite and >= 0, got {T!r}")
+                t_end = float(T)
         else:
-            t_end = float(jnp.max(results.t[..., -1]))
-            if not (math.isfinite(t_end) and t_end >= 0.0):
-                raise ValueError(
-                    f"Simulation final time must be finite and >= 0, got {t_end!r}"
-                )
+            t_max = jnp.max(results.t[..., -1])
+            if not isinstance(t_max, jax.core.Tracer):
+                t_max_val = float(t_max)
+                if not (math.isfinite(t_max_val) and t_max_val >= 0.0):
+                    raise ValueError(
+                        f"Simulation final time must be finite and >= 0, got {t_max_val!r}"
+                    )
+            t_end = t_max
+
         t_start = (1.0 - self.tail_fraction) * t_end
         t_grid = jnp.linspace(t_start, t_end, self.n_grid)
-        # stochastix requires time_kernel_bw=0 whenever save_propensities=False.
-        interp = results.interpolate(t_grid, time_kernel_bw=0)
+        # Default time_kernel_bw=0 works even when save_propensities=False.
+        interp = results.interpolate(t_grid, time_kernel_bw=self.time_kernel_bw)
         x_t, x_f = _extract_pair(interp, readout)
-        mean_t = np.mean(x_t, axis=-2, dtype=np.float64)
-        mean_f = np.mean(x_f, axis=-2, dtype=np.float64)
-        total = mean_t + mean_f
-        return np.where(total > 0.0, mean_t / np.where(total > 0.0, total, 1.0), 0.5)
+        dtype = jnp.result_type(x_t.dtype, x_f.dtype, jnp.float32)
+        mean_t = jnp.mean(x_t.astype(dtype), axis=-2)
+        mean_f = jnp.mean(x_f.astype(dtype), axis=-2)
+        return _safe_ratio(mean_t, mean_t + mean_f)
 
     def __repr__(self) -> str:
         return (
             f"TailMeanRatioSoftDecoder(tail_fraction={self.tail_fraction!r}, "
-            f"n_grid={self.n_grid!r})"
+            f"n_grid={self.n_grid!r}, time_kernel_bw={self.time_kernel_bw!r})"
         )
 
 

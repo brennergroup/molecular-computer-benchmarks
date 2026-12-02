@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
+import jax.numpy as jnp
 import numpy as np
 
 from mcb.problems.base import ProblemInstance
@@ -47,8 +48,8 @@ def build_instance_report(
     eval_batch: BatchEvaluation,
 ) -> InstanceReport:
     """Build an ``InstanceReport`` from simulation statistics and batch evaluation."""
-    is_solved = np.asarray(eval_batch.is_solved, dtype=bool)
-    score = np.asarray(eval_batch.score, dtype=np.float64)
+    is_solved = jnp.asarray(eval_batch.is_solved, dtype=jnp.bool_)
+    score = jnp.asarray(eval_batch.score, dtype=jnp.float32)
     if is_solved.ndim != 1 or score.shape != is_solved.shape:
         raise ValueError(
             "BatchEvaluation.is_solved and score must be 1D arrays with matching shape; "
@@ -57,9 +58,9 @@ def build_instance_report(
 
     n_assignments = int(is_solved.shape[0])
     if decoded.valid is None:
-        valid = np.ones(n_assignments, dtype=bool)
+        valid = jnp.ones(n_assignments, dtype=jnp.bool_)
     else:
-        valid = np.asarray(decoded.valid, dtype=bool)
+        valid = jnp.asarray(decoded.valid, dtype=jnp.bool_)
         if valid.shape != (n_assignments,):
             raise ValueError(
                 f"decoded.valid must have shape {(n_assignments,)}, got {valid.shape}"
@@ -71,13 +72,19 @@ def build_instance_report(
         mean_score = 0.0
         mean_score_valid: float | None = None
         best_score = 0.0
+        n_valid = 0
     else:
-        has_valid = bool(np.any(valid))
-        valid_rate = float(np.mean(valid))
-        solve_rate = float(np.mean(valid & is_solved))
-        mean_score = float(np.mean(np.where(valid, score, 0.0)))
-        mean_score_valid = float(np.mean(score[valid])) if has_valid else None
-        best_score = float(np.max(score[valid])) if has_valid else 0.0
+        n_valid = int(jnp.sum(valid))
+        valid_rate = float(n_valid / n_assignments)
+        solve_rate = float(jnp.mean(valid & is_solved))
+        masked_score = jnp.where(valid, score, 0.0)
+        mean_score = float(jnp.mean(masked_score))
+        if n_valid > 0:
+            mean_score_valid = float(jnp.sum(masked_score) / n_valid)
+            best_score = float(jnp.max(jnp.where(valid, score, -jnp.inf)))
+        else:
+            mean_score_valid = None
+            best_score = 0.0
 
     effective_time = (
         float(sim_config.T)
@@ -88,11 +95,16 @@ def build_instance_report(
 
     extra: dict[str, Any] = {}
     if n_assignments > 0 and eval_batch.extra:
-        has_valid = bool(np.any(valid))
-        for key, raw_val in eval_batch.extra.items():
-            arr = np.asarray(raw_val)
-            if arr.shape == (n_assignments,) and np.issubdtype(arr.dtype, np.number):
-                extra[f"mean_{key}"] = float(np.mean(arr[valid])) if has_valid else None
+        for key_name, raw_val in eval_batch.extra.items():
+            arr = jnp.asarray(raw_val)
+            if arr.shape == (n_assignments,) and jnp.issubdtype(arr.dtype, jnp.number):
+                if n_valid > 0:
+                    extra[f"mean_{key_name}"] = float(
+                        jnp.sum(jnp.where(valid, arr.astype(jnp.float32), 0.0))
+                        / n_valid
+                    )
+                else:
+                    extra[f"mean_{key_name}"] = None
 
     return InstanceReport(
         instance_id=instance.instance_id,

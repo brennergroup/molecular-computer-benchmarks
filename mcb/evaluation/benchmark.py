@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import jax
-import numpy as np
 
 from mcb.decoding.base import Decoder
 from mcb.evaluation.metrics import build_instance_report, summarize_benchmark
@@ -35,15 +34,12 @@ def evaluate_submission(
             f"problem {problem.name!r}"
         )
     base_sim_key = jax.random.PRNGKey(sim_config.sim_seed)
-    n_instances = len(suite.instances)
-    decode_rngs = [
-        np.random.default_rng(s)
-        for s in np.random.SeedSequence(decode_seed).spawn(n_instances)
-    ]
+    base_decode_key = jax.random.PRNGKey(decode_seed)
 
     reports: list[InstanceReport] = []
     for idx, instance in enumerate(suite.instances):
         inst_sim_key = jax.random.fold_in(base_sim_key, idx)
+        inst_decode_key = jax.random.fold_in(base_decode_key, idx)
         system = compiler.compile(instance)
         x0_arr = validate_system(system, problem, instance, validation_config)
         results, sim_stats = simulate_system(
@@ -56,7 +52,7 @@ def evaluate_submission(
         decoded = decoder.decode(
             results,
             system.readout,
-            rng=decode_rngs[idx],
+            key=inst_decode_key,
             T=sim_config.T,
         )
         eval_batch = problem.evaluate_batch(instance, decoded.assignments)

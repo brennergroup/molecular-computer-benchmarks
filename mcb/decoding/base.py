@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, TypeVar, runtime_checkable
 
-import numpy as np
+import jax
 import stochastix as stx
 
 from mcb.types import DecodedBatch
@@ -17,7 +17,7 @@ SolutionT = TypeVar("SolutionT")
 class BinaryPairReadout(Protocol):
     """Protocol for readouts exposing paired (true, false) species trajectories."""
 
-    def extract(self, results: stx.SimulationResults) -> tuple[np.ndarray, np.ndarray]:
+    def extract(self, results: stx.SimulationResults) -> tuple[jax.Array, jax.Array]:
         """Return (x_true, x_false), each of shape (..., n_timepoints, n_vars)."""
         ...
 
@@ -34,7 +34,7 @@ class Decoder(Protocol[ReadoutSpecT, SolutionT]):
         results: stx.SimulationResults,
         readout: ReadoutSpecT,
         *,
-        rng: np.random.Generator | None = None,
+        key: jax.Array | None = None,
         T: float | None = None,
     ) -> DecodedBatch[SolutionT]:
         """Decode simulation results into a batch of hard assignments."""
@@ -54,7 +54,7 @@ class SoftDecoder(Protocol[ReadoutSpecT]):
         readout: ReadoutSpecT,
         *,
         T: float | None = None,
-    ) -> np.ndarray:
+    ) -> jax.Array:
         """Return probability estimates in [0, 1], e.g. shape (R, n_vars) or (n_vars,)."""
         ...
 
@@ -67,10 +67,10 @@ class Discretizer(Protocol[SolutionT]):
 
     def discretize(
         self,
-        probs: np.ndarray,
+        probs: jax.Array,
         *,
-        rng: np.random.Generator | None = None,
-    ) -> tuple[SolutionT, np.ndarray | None, np.ndarray | None]:
+        key: jax.Array | None = None,
+    ) -> tuple[SolutionT, jax.Array | None, jax.Array | None]:
         """Return (assignments, replicate_ids, valid_mask)."""
         ...
 
@@ -93,12 +93,12 @@ class SoftToHardDecoder[ReadoutSpecT, SolutionT]:
         results: stx.SimulationResults,
         readout: ReadoutSpecT,
         *,
-        rng: np.random.Generator | None = None,
+        key: jax.Array | None = None,
         T: float | None = None,
     ) -> DecodedBatch[SolutionT]:
         """Compute soft probabilities and discretize into hard assignments."""
         probs = self.soft_decoder.decode_probs(results, readout, T=T)
-        assignments, replicate_ids, valid = self.discretizer.discretize(probs, rng=rng)
+        assignments, replicate_ids, valid = self.discretizer.discretize(probs, key=key)
         return DecodedBatch(
             assignments=assignments,
             replicate_ids=replicate_ids,

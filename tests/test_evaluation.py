@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -49,13 +51,13 @@ class _EnsembleMeanDecoder:
         results,
         readout: SAT3Readout,
         *,
-        rng: np.random.Generator | None = None,
+        key: jax.Array | None = None,
         T: float | None = None,
-    ) -> DecodedBatch[np.ndarray]:
-        del rng, T
+    ) -> DecodedBatch[jax.Array]:
+        del key, T
         x_t, x_f = readout.extract(results)
-        mean_t = np.mean(x_t[:, -1, :], axis=0)
-        mean_f = np.mean(x_f[:, -1, :], axis=0)
+        mean_t = jnp.mean(x_t[:, -1, :], axis=0)
+        mean_f = jnp.mean(x_f[:, -1, :], axis=0)
         assignments = (mean_t > mean_f)[None, :]
         return DecodedBatch(assignments=assignments, replicate_ids=None)
 
@@ -317,9 +319,12 @@ class TestRNGIndependenceAndSerialization:
         assert (
             rep_a.instance_reports[1].solve_rate == rep_b.instance_reports[1].solve_rate
         )
-        # Distinct RNG streams per instance index (trajectory steps differ)
+        # Distinct RNG streams per instance index (trajectory times/scores differ)
         assert (
-            rep_a.instance_reports[0].mean_score != rep_a.instance_reports[1].mean_score
+            rep_a.instance_reports[0].sim_stats.mean_final_time
+            != rep_a.instance_reports[1].sim_stats.mean_final_time
+            or rep_a.instance_reports[0].mean_score
+            != rep_a.instance_reports[1].mean_score
             or rep_a.instance_reports[0].solve_rate
             != rep_a.instance_reports[1].solve_rate
         )

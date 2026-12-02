@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+from typing import Literal
 
+import jax
 import jax.numpy as jnp
-import numpy as np
 import stochastix as stx
 
 from mcb.decoding.base import BinaryPairReadout
@@ -34,7 +35,7 @@ class EnsembleMeanSoftDecoder:
         readout: BinaryPairReadout,
         *,
         T: float | None = None,
-    ) -> np.ndarray:
+    ) -> jax.Array:
         """Compute ensemble-averaged final ``x_T / (x_T + x_F)`` probabilities."""
         del T
         if not isinstance(readout, BinaryPairReadout):
@@ -42,16 +43,16 @@ class EnsembleMeanSoftDecoder:
                 f"Expected a BinaryPairReadout, got {type(readout).__name__}"
             )
         x_t, x_f = readout.extract(results)
-        t_end = np.asarray(x_t, dtype=np.float64)[..., -1, :]
-        f_end = np.asarray(x_f, dtype=np.float64)[..., -1, :]
+        dtype = jnp.result_type(x_t.dtype, x_f.dtype, jnp.float32)
+        t_end = jnp.asarray(x_t, dtype=dtype)[..., -1, :]
+        f_end = jnp.asarray(x_f, dtype=dtype)[..., -1, :]
         if t_end.ndim == 1:
             t_end = t_end[None, :]
             f_end = f_end[None, :]
         total = t_end + f_end
-        per_rep_probs = np.where(
-            total > 0.0, t_end / np.where(total > 0.0, total, 1.0), 0.5
-        )
-        return np.mean(per_rep_probs, axis=0)
+        safe_total = jnp.where(total > 0.0, total, 1.0)
+        per_rep_probs = jnp.where(total > 0.0, t_end / safe_total, 0.5)
+        return jnp.mean(per_rep_probs, axis=0)
 
 
 class TailMajorityHardDecoder:
@@ -62,6 +63,7 @@ class TailMajorityHardDecoder:
         tail_fraction: float = 0.25,
         n_grid: int = 20,
         tie_policy: TiePolicy = "false",
+        time_kernel_bw: float | jax.Array | Literal["adaptive"] = 0,
     ) -> None:
         if not (math.isfinite(tail_fraction) and 0.0 < tail_fraction <= 1.0):
             raise ValueError(
@@ -72,6 +74,7 @@ class TailMajorityHardDecoder:
         self.tail_fraction = float(tail_fraction)
         self.n_grid = int(n_grid)
         self.tie_policy: TiePolicy = validate_tie_policy(tie_policy)
+        self.time_kernel_bw = time_kernel_bw
         self.name: str = "tail_majority"
         self.requires_trajectory: bool = True
 
@@ -80,9 +83,9 @@ class TailMajorityHardDecoder:
         results: stx.SimulationResults,
         readout: BinaryPairReadout,
         *,
-        rng: np.random.Generator | None = None,
+        key: jax.Array | None = None,
         T: float | None = None,
-    ) -> DecodedBatch[np.ndarray]:
+    ) -> DecodedBatch[jax.Array]:
         """Interpolate with ``time_kernel_bw=0`` and take a tail-window majority vote."""
         if not isinstance(readout, BinaryPairReadout):
             raise TypeError(
@@ -90,32 +93,36 @@ class TailMajorityHardDecoder:
             )
 
         if T is not None:
-            if not (math.isfinite(float(T)) and float(T) >= 0.0):
-                raise ValueError(f"T must be finite and >= 0, got {T!r}")
-            t_end = float(T)
+            if isinstance(T, jax.core.Tracer):
+                t_end: float | jax.Array = T
+            else:
+                if not (math.isfinite(float(T)) and float(T) >= 0.0):
+                    raise ValueError(f"T must be finite and >= 0, got {T!r}")
+                t_end = float(T)
         else:
-            t_end = float(jnp.max(results.t[..., -1]))
+            t_end = jnp.max(results.t[..., -1])
 
         t_grid = jnp.linspace((1.0 - self.tail_fraction) * t_end, t_end, self.n_grid)
         # stochastix requires time_kernel_bw=0 when save_propensities=False.
-        interp = results.interpolate(t_grid, time_kernel_bw=0)
+        interp = results.interpolate(t_grid, time_kernel_bw=self.time_kernel_bw)
         x_t, x_f = readout.extract(interp)
-        x_t_arr = np.asarray(x_t, dtype=np.float64)
-        x_f_arr = np.asarray(x_f, dtype=np.float64)
+        x_t_arr = jnp.asarray(x_t)
+        x_f_arr = jnp.asarray(x_f)
         if x_t_arr.ndim == 2:
             x_t_arr = x_t_arr[None, :, :]
             x_f_arr = x_f_arr[None, :, :]
 
-        mean_t = np.mean(x_t_arr, axis=-2)
-        mean_f = np.mean(x_f_arr, axis=-2)
+        dtype = jnp.result_type(x_t_arr.dtype, x_f_arr.dtype, jnp.float32)
+        mean_t = jnp.mean(x_t_arr.astype(dtype), axis=-2)
+        mean_f = jnp.mean(x_f_arr.astype(dtype), axis=-2)
         assignments, valid = resolve_binary_ties(
             mean_t > mean_f,
             mean_t == mean_f,
             self.tie_policy,
-            rng,
+            key,
         )
         return DecodedBatch(
             assignments=assignments,
-            replicate_ids=np.arange(x_t_arr.shape[0]),
+            replicate_ids=jnp.arange(x_t_arr.shape[0], dtype=jnp.int32),
             valid=valid,
         )

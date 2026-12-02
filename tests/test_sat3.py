@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import jax
 import numpy as np
 import pytest
 import stochastix as stx
@@ -221,9 +222,16 @@ class TestSAT3ProblemEvaluateAndReadout:
             dtype=bool,
         )
         res = sat3_problem.evaluate_batch(inst, assignments)
+        assert isinstance(res.is_solved, jax.Array)
+        assert isinstance(res.score, jax.Array)
         assert np.array_equal(res.is_solved, np.array([True, False, False]))
         assert np.allclose(res.score, np.array([1.0, 2.0 / 3.0, 2.0 / 3.0]))
         assert np.array_equal(res.extra["clauses_satisfied"], np.array([3, 2, 2]))
+
+        # JIT compatibility
+        res_jit = jax.jit(lambda a: sat3_problem.evaluate_batch(inst, a))(assignments)
+        assert np.array_equal(res_jit.is_solved, res.is_solved)
+        assert np.allclose(res_jit.score, res.score)
 
     def test_evaluate_batch_all_unsat_clause_set(
         self, sat3_problem: SAT3Problem

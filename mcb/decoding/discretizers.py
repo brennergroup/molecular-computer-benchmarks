@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 TiePolicy = Literal["false", "true", "random", "invalid"]
 _VALID_TIE_POLICIES: tuple[str, ...] = ("false", "true", "random", "invalid")
+
+
+def _is_concrete(arr: jax.Array) -> bool:
+    """Return True when ``arr`` is concrete (not being traced by JIT/grad)."""
+    return not isinstance(arr, jax.core.Tracer)
 
 
 def validate_tie_policy(tie_policy: str) -> TiePolicy:
@@ -21,11 +28,11 @@ def validate_tie_policy(tie_policy: str) -> TiePolicy:
 
 
 def resolve_binary_ties(
-    base_true: np.ndarray,
-    ties: np.ndarray,
+    base_true: jax.Array | np.ndarray,
+    ties: jax.Array | np.ndarray,
     tie_policy: TiePolicy,
-    rng: np.random.Generator | None,
-) -> tuple[np.ndarray, np.ndarray | None]:
+    key: jax.Array | None,
+) -> tuple[jax.Array, jax.Array | None]:
     """Apply a tie-breaking policy to boolean decisions and exact-tie masks.
 
     Args:
@@ -34,7 +41,7 @@ def resolve_binary_ties(
         ties: Boolean array of shape ``(n_assignments, n_vars)`` indicating exact ties.
         tie_policy: How to resolve exact ties (``"false"``, ``"true"``, ``"random"``,
             or ``"invalid"``).
-        rng: Random generator required when ``tie_policy == "random"``.
+        key: JAX PRNG key required when ``tie_policy == "random"``.
 
     Returns:
         ``(assignments, valid)`` where ``assignments`` is a boolean array of shape
@@ -42,26 +49,23 @@ def resolve_binary_ties(
         array of shape ``(n_assignments,)``.
     """
     policy = validate_tie_policy(tie_policy)
-    if policy == "random" and rng is None:
-        raise ValueError("rng must be provided when tie_policy='random'")
+    if policy == "random" and key is None:
+        raise ValueError("key must be provided when tie_policy='random'")
 
-    base = np.asarray(base_true, dtype=bool)
-    tie_mask = np.asarray(ties, dtype=bool)
+    base = jnp.asarray(base_true, dtype=jnp.bool_)
+    tie_mask = jnp.asarray(ties, dtype=jnp.bool_)
 
     if policy == "false":
         return base & ~tie_mask, None
     if policy == "true":
         return base | tie_mask, None
     if policy == "random":
-        assert rng is not None
-        assignments = base.copy()
-        n_ties = int(np.count_nonzero(tie_mask))
-        if n_ties > 0:
-            assignments[tie_mask] = rng.random(n_ties) < 0.5
-        return assignments, None
+        assert key is not None
+        rand_bits = jax.random.uniform(key, shape=base.shape) < 0.5
+        return jnp.where(tie_mask, rand_bits, base), None
     # policy == "invalid"
     assignments = base & ~tie_mask
-    valid = ~np.any(tie_mask, axis=1)
+    valid = ~jnp.any(tie_mask, axis=1)
     return assignments, valid
 
 
@@ -95,21 +99,25 @@ class ThresholdDiscretizer:
 
     def discretize(
         self,
-        probs: np.ndarray,
+        probs: jax.Array | np.ndarray | Any,
         *,
-        rng: np.random.Generator | None = None,
-    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+        key: jax.Array | None = None,
+    ) -> tuple[jax.Array, jax.Array | None, jax.Array | None]:
         """Threshold ``(R, n_vars)`` or ``(n_vars,)`` probabilities into booleans."""
-        arr = np.asarray(probs, dtype=np.float64)
-        if not np.all(np.isfinite(arr)) or np.any((arr < 0.0) | (arr > 1.0)):
+        raw = jnp.asarray(probs)
+        arr = raw.astype(jnp.result_type(raw.dtype, jnp.float32))
+        if _is_concrete(arr) and (
+            not bool(jnp.all(jnp.isfinite(arr)))
+            or bool(jnp.any((arr < 0.0) | (arr > 1.0)))
+        ):
             raise ValueError(
                 "ThresholdDiscretizer probs must be finite and in [0.0, 1.0]"
             )
         if arr.ndim == 1:
             arr = arr[None, :]
-            replicate_ids: np.ndarray | None = None
+            replicate_ids: jax.Array | None = None
         elif arr.ndim == 2:
-            replicate_ids = np.arange(arr.shape[0])
+            replicate_ids = jnp.arange(arr.shape[0], dtype=jnp.int32)
         else:
             raise ValueError(
                 f"ThresholdDiscretizer expects 1D or 2D probs, got shape {arr.shape}"
@@ -117,7 +125,7 @@ class ThresholdDiscretizer:
 
         base_true = arr > self.threshold
         ties = arr == self.threshold
-        assignments, valid = resolve_binary_ties(base_true, ties, self.tie_policy, rng)
+        assignments, valid = resolve_binary_ties(base_true, ties, self.tie_policy, key)
         return assignments, replicate_ids, valid
 
     def __repr__(self) -> str:
@@ -136,28 +144,44 @@ class BernoulliSampler:
 
     def discretize(
         self,
-        probs: np.ndarray,
+        probs: jax.Array | np.ndarray | Any,
         *,
-        rng: np.random.Generator | None = None,
-    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+        key: jax.Array | None = None,
+    ) -> tuple[jax.Array, jax.Array | None, jax.Array | None]:
         """Draw ``n_samples`` independent Bernoulli samples per probability vector."""
-        if rng is None:
-            raise ValueError("rng must be provided for BernoulliSampler")
+        if key is None:
+            raise ValueError("key must be provided for BernoulliSampler")
 
-        arr = np.asarray(probs, dtype=np.float64)
-        if not np.all(np.isfinite(arr)) or np.any((arr < 0.0) | (arr > 1.0)):
+        raw = jnp.asarray(probs)
+        arr = raw.astype(jnp.result_type(raw.dtype, jnp.float32))
+        if _is_concrete(arr) and (
+            not bool(jnp.all(jnp.isfinite(arr)))
+            or bool(jnp.any((arr < 0.0) | (arr > 1.0)))
+        ):
             raise ValueError("BernoulliSampler probs must be finite and in [0.0, 1.0]")
         if arr.ndim == 1:
             n_vars = arr.shape[0]
-            draws = rng.random((self.n_samples, n_vars)) < arr[None, :]
-            return draws.astype(bool, copy=False), None, None
+            draws = (
+                jax.random.uniform(key, shape=(self.n_samples, n_vars), dtype=arr.dtype)
+                < arr[None, :]
+            )
+            return draws.astype(jnp.bool_), None, None
         if arr.ndim == 2:
             n_replicates, n_vars = arr.shape
-            draws = rng.random((n_replicates, self.n_samples, n_vars)) < arr[:, None, :]
-            assignments = draws.reshape(n_replicates * self.n_samples, n_vars).astype(
-                bool, copy=False
+            draws = (
+                jax.random.uniform(
+                    key,
+                    shape=(n_replicates, self.n_samples, n_vars),
+                    dtype=arr.dtype,
+                )
+                < arr[:, None, :]
             )
-            replicate_ids = np.repeat(np.arange(n_replicates), self.n_samples)
+            assignments = draws.reshape(n_replicates * self.n_samples, n_vars).astype(
+                jnp.bool_
+            )
+            replicate_ids = jnp.repeat(
+                jnp.arange(n_replicates, dtype=jnp.int32), self.n_samples
+            )
             return assignments, replicate_ids, None
 
         raise ValueError(
@@ -176,18 +200,19 @@ class ArgmaxDiscretizer:
 
     def discretize(
         self,
-        probs: np.ndarray,
+        probs: jax.Array | np.ndarray | Any,
         *,
-        rng: np.random.Generator | None = None,
-    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+        key: jax.Array | None = None,
+    ) -> tuple[jax.Array, jax.Array | None, jax.Array | None]:
         """Take argmax over ``(R, n_vars, k)`` or ``(n_vars, k)`` probabilities."""
-        del rng
-        arr = np.asarray(probs, dtype=np.float64)
+        del key
+        raw = jnp.asarray(probs)
+        arr = raw.astype(jnp.result_type(raw.dtype, jnp.float32))
         if arr.ndim == 2:
             arr = arr[None, :, :]
-            replicate_ids: np.ndarray | None = None
+            replicate_ids: jax.Array | None = None
         elif arr.ndim == 3:
-            replicate_ids = np.arange(arr.shape[0])
+            replicate_ids = jnp.arange(arr.shape[0], dtype=jnp.int32)
         else:
             raise ValueError(
                 f"ArgmaxDiscretizer expects 2D or 3D probs, got shape {arr.shape}"
@@ -197,9 +222,9 @@ class ArgmaxDiscretizer:
             raise ValueError(
                 f"Last axis size must be >= 1 for ArgmaxDiscretizer, got {arr.shape}"
             )
-        if not np.all(np.isfinite(arr)):
+        if _is_concrete(arr) and not bool(jnp.all(jnp.isfinite(arr))):
             raise ValueError("ArgmaxDiscretizer probs must be finite")
-        assignments = np.argmax(arr, axis=-1).astype(np.int64, copy=False)
+        assignments = jnp.argmax(arr, axis=-1).astype(jnp.int32)
         return assignments, replicate_ids, None
 
     def __repr__(self) -> str:
@@ -215,15 +240,16 @@ class CategoricalSampler:
 
     def discretize(
         self,
-        probs: np.ndarray,
+        probs: jax.Array | np.ndarray | Any,
         *,
-        rng: np.random.Generator | None = None,
-    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+        key: jax.Array | None = None,
+    ) -> tuple[jax.Array, jax.Array | None, jax.Array | None]:
         """Sample ``n_samples`` categorical indices per ``(R, n_vars, k)`` or ``(n_vars, k)``."""
-        if rng is None:
-            raise ValueError("rng must be provided for CategoricalSampler")
+        if key is None:
+            raise ValueError("key must be provided for CategoricalSampler")
 
-        arr = np.asarray(probs, dtype=np.float64)
+        raw = jnp.asarray(probs)
+        arr = raw.astype(jnp.result_type(raw.dtype, jnp.float32))
         if arr.ndim == 2:
             is_batched = False
             arr = arr[None, :, :]
@@ -239,23 +265,27 @@ class CategoricalSampler:
             raise ValueError(
                 f"Last axis size must be >= 1 for CategoricalSampler, got {arr.shape}"
             )
-        if not np.all(np.isfinite(arr)) or np.any(arr < 0.0):
+        if _is_concrete(arr) and (
+            not bool(jnp.all(jnp.isfinite(arr))) or bool(jnp.any(arr < 0.0))
+        ):
             raise ValueError("CategoricalSampler probs must be finite and non-negative")
 
-        totals = np.sum(arr, axis=-1, keepdims=True)
-        norm_probs = np.where(
-            totals > 0.0,
-            arr / np.where(totals > 0.0, totals, 1.0),
-            1.0 / n_classes,
-        )
-        cdf = np.cumsum(norm_probs, axis=-1)
-        cdf[..., -1] = 1.0
+        totals = jnp.sum(arr, axis=-1, keepdims=True)
+        safe_totals = jnp.where(totals > 0.0, totals, 1.0)
+        norm_probs = jnp.where(totals > 0.0, arr / safe_totals, 1.0 / n_classes)
+        cdf = jnp.cumsum(norm_probs, axis=-1).at[..., -1].set(1.0)
 
-        u = rng.random((n_replicates, self.n_samples, n_vars, 1))
-        draws = np.argmax(u < cdf[:, None, :, :], axis=-1).astype(np.int64, copy=False)
+        u = jax.random.uniform(
+            key,
+            shape=(n_replicates, self.n_samples, n_vars, 1),
+            dtype=cdf.dtype,
+        )
+        draws = jnp.argmax(u < cdf[:, None, :, :], axis=-1).astype(jnp.int32)
         assignments = draws.reshape(n_replicates * self.n_samples, n_vars)
         replicate_ids = (
-            np.repeat(np.arange(n_replicates), self.n_samples) if is_batched else None
+            jnp.repeat(jnp.arange(n_replicates, dtype=jnp.int32), self.n_samples)
+            if is_batched
+            else None
         )
         return assignments, replicate_ids, None
 

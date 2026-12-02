@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass, field
 from typing import Any
@@ -95,24 +96,34 @@ class SimStats:
     wall_time_s: float
 
 
+@functools.partial(
+    jax.tree_util.register_dataclass,
+    data_fields=["assignments", "replicate_ids", "valid", "probs"],
+    meta_fields=["metadata"],
+)
 @dataclass(frozen=True)
 class DecodedBatch[SolutionT]:
     """Hard assignments decoded from simulation results."""
 
     assignments: SolutionT
-    replicate_ids: np.ndarray | None = None
-    valid: np.ndarray | None = None
-    probs: np.ndarray | None = None
+    replicate_ids: jax.Array | np.ndarray | None = None
+    valid: jax.Array | np.ndarray | None = None
+    probs: jax.Array | np.ndarray | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@functools.partial(
+    jax.tree_util.register_dataclass,
+    data_fields=["is_solved", "score", "extra"],
+    meta_fields=[],
+)
 @dataclass(frozen=True)
 class BatchEvaluation:
     """Problem-specific evaluation results for a batch of candidate assignments."""
 
-    is_solved: np.ndarray
-    score: np.ndarray
-    extra: dict[str, np.ndarray] = field(default_factory=dict)
+    is_solved: jax.Array | np.ndarray
+    score: jax.Array | np.ndarray
+    extra: dict[str, jax.Array | np.ndarray] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

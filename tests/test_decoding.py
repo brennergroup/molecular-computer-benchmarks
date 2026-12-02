@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import equinox as eqx
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -90,26 +92,26 @@ class TestFinalMajorityDecoder:
         )
 
         dec_rand_a = FinalMajorityDecoder(tie_policy="random").decode(
-            results, readout, rng=np.random.default_rng(42)
+            results, readout, key=jax.random.PRNGKey(42)
         )
         dec_rand_b = FinalMajorityDecoder(tie_policy="random").decode(
-            results, readout, rng=np.random.default_rng(42)
+            results, readout, key=jax.random.PRNGKey(42)
         )
         assert dec_rand_a.valid is None
         assert np.array_equal(dec_rand_a.assignments, dec_rand_b.assignments)
         # Non-tied positions remain deterministic
-        assert dec_rand_a.assignments[0, 1] is np.bool_(True)
-        assert dec_rand_a.assignments[1, 0] is np.bool_(False)
-        assert dec_rand_a.assignments[1, 1] is np.bool_(True)
+        assert bool(dec_rand_a.assignments[0, 1]) is True
+        assert bool(dec_rand_a.assignments[1, 0]) is False
+        assert bool(dec_rand_a.assignments[1, 1]) is True
 
-    def test_random_tie_policy_requires_rng(self) -> None:
+    def test_random_tie_policy_requires_key(self) -> None:
         species = ("x1_T", "x1_F")
         readout = SAT3Readout(var_species=(("x1_T", "x1_F"),))
         results = _make_mock_results(
             np.array([[[2.0, 2.0]]]), np.array([[1.0]]), species
         )
-        with pytest.raises(ValueError, match="rng"):
-            FinalMajorityDecoder(tie_policy="random").decode(results, readout, rng=None)
+        with pytest.raises(ValueError, match="key"):
+            FinalMajorityDecoder(tie_policy="random").decode(results, readout, key=None)
 
 
 class TestSoftDecodersAndDiscretizers:
@@ -149,20 +151,20 @@ class TestSoftDecodersAndDiscretizers:
         # BernoulliSampler preserves probs, shapes (R * S, n_vars), and replicate_ids
         n_samples = 4
         hard_samp = SoftToHardDecoder(soft, BernoulliSampler(n_samples=n_samples))
-        batch_s = hard_samp.decode(results, readout, rng=np.random.default_rng(7))
+        batch_s = hard_samp.decode(results, readout, key=jax.random.PRNGKey(7))
         assert batch_s.assignments.shape == (2 * n_samples, 2)
-        assert batch_s.assignments.dtype == bool
+        assert batch_s.assignments.dtype == jnp.bool_
         assert batch_s.probs is not None
         assert np.allclose(batch_s.probs, probs)
         assert np.array_equal(batch_s.replicate_ids, np.repeat(np.arange(2), n_samples))
 
-    def test_bernoulli_sampler_requires_rng_and_handles_1d_probs(self) -> None:
+    def test_bernoulli_sampler_requires_key_and_handles_1d_probs(self) -> None:
         sampler = BernoulliSampler(n_samples=3)
-        with pytest.raises(ValueError, match="rng"):
-            sampler.discretize(np.array([0.2, 0.8]), rng=None)
+        with pytest.raises(ValueError, match="key"):
+            sampler.discretize(np.array([0.2, 0.8]), key=None)
 
         assigns, rep_ids, valid = sampler.discretize(
-            np.array([0.0, 1.0]), rng=np.random.default_rng(0)
+            np.array([0.0, 1.0]), key=jax.random.PRNGKey(0)
         )
         assert rep_ids is None
         assert valid is None
@@ -254,13 +256,13 @@ class TestMultiClassDiscretizers:
 
     def test_categorical_sampler_batched_and_unbatched(self) -> None:
         sampler = CategoricalSampler(n_samples=3)
-        with pytest.raises(ValueError, match="rng"):
-            sampler.discretize(np.array([[1.0, 0.0, 0.0]]), rng=None)
+        with pytest.raises(ValueError, match="key"):
+            sampler.discretize(np.array([[1.0, 0.0, 0.0]]), key=None)
 
         # Unbatched (n_vars, k) with deterministic one-hot probs
         probs_2d = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
         assign_2d, rep_2d, valid_2d = sampler.discretize(
-            probs_2d, rng=np.random.default_rng(1)
+            probs_2d, key=jax.random.PRNGKey(1)
         )
         assert rep_2d is None
         assert valid_2d is None
@@ -274,8 +276,8 @@ class TestMultiClassDiscretizers:
                 [[0.1, 0.2, 0.7], [0.9, 0.05, 0.05]],
             ]
         )
-        a1, r1, v1 = sampler.discretize(probs_3d, rng=np.random.default_rng(5))
-        a2, r2, v2 = sampler.discretize(probs_3d, rng=np.random.default_rng(5))
+        a1, r1, v1 = sampler.discretize(probs_3d, key=jax.random.PRNGKey(5))
+        a2, r2, v2 = sampler.discretize(probs_3d, key=jax.random.PRNGKey(5))
         assert v1 is None and v2 is None
         assert a1.shape == (2 * 3, 2)
         assert np.array_equal(r1, np.repeat(np.arange(2), 3))
@@ -289,11 +291,11 @@ class TestMultiClassDiscretizers:
             ThresholdDiscretizer().discretize(np.array([-0.1, 0.8]))
         with pytest.raises(ValueError, match="finite"):
             BernoulliSampler().discretize(
-                np.array([np.inf, 0.2]), rng=np.random.default_rng(0)
+                np.array([np.inf, 0.2]), key=jax.random.PRNGKey(0)
             )
         with pytest.raises(ValueError, match=r"\[0\.0, 1\.0\]"):
             BernoulliSampler().discretize(
-                np.array([1.2, 0.2]), rng=np.random.default_rng(0)
+                np.array([1.2, 0.2]), key=jax.random.PRNGKey(0)
             )
         with pytest.raises(ValueError, match="finite"):
             ArgmaxDiscretizer().discretize(np.array([[np.nan, 0.9]]))
@@ -311,6 +313,79 @@ class TestMultiClassDiscretizers:
             decoder.decode_probs(results, readout, T=-1.0)
         with pytest.raises(ValueError, match="T must be finite"):
             decoder.decode_probs(results, readout, T=float("nan"))
+
+    def test_soft_decoders_are_jit_and_grad_compatible_including_zero_over_zero(
+        self,
+    ) -> None:
+        species = ("x1_T", "x1_F", "x2_T", "x2_F")
+        readout = SAT3Readout(var_species=(("x1_T", "x1_F"), ("x2_T", "x2_F")))
+        t = jnp.array([[0.0, 1.0], [0.0, 1.0]], dtype=jnp.float32)
+
+        final_soft = FinalRatioSoftDecoder()
+        tail_soft = TailMeanRatioSoftDecoder(tail_fraction=0.5, n_grid=4)
+        thresh = ThresholdDiscretizer()
+        sampler = BernoulliSampler(n_samples=2)
+        argmax = ArgmaxDiscretizer()
+        cat = CategoricalSampler(n_samples=2)
+        maj = FinalMajorityDecoder(tie_policy="random")
+
+        def loss_final(x_arr: jax.Array) -> jax.Array:
+            res = stx.SimulationResults(
+                x=x_arr,
+                t=t,
+                propensities=None,
+                reactions=None,
+                time_overflow=jnp.zeros(2, dtype=bool),
+                species=species,
+            )
+            return jnp.sum(final_soft.decode_probs(res, readout))
+
+        def loss_tail(x_arr: jax.Array) -> jax.Array:
+            res = stx.SimulationResults(
+                x=x_arr,
+                t=t,
+                propensities=None,
+                reactions=None,
+                time_overflow=jnp.zeros(2, dtype=bool),
+                species=species,
+            )
+            return jnp.sum(tail_soft.decode_probs(res, readout, T=1.0))
+
+        # Include a 0/0 variable (rep 0, var 2) to verify double-where grad safety
+        x_in = jnp.array(
+            [
+                [[3.0, 1.0, 0.0, 0.0], [3.0, 1.0, 0.0, 0.0]],
+                [[1.0, 3.0, 4.0, 2.0], [2.0, 2.0, 5.0, 1.0]],
+            ],
+            dtype=jnp.float32,
+        )
+        grad_final = jax.jit(jax.grad(loss_final))(x_in)
+        grad_tail = jax.jit(jax.grad(loss_tail))(x_in)
+        assert bool(jnp.all(jnp.isfinite(grad_final)))
+        assert bool(jnp.all(jnp.isfinite(grad_tail)))
+        # Non-zero sensitivity on active variables
+        assert float(jnp.abs(grad_final[0, -1, 0])) > 0.0
+        assert float(jnp.abs(grad_tail[0, -1, 0])) > 0.0
+
+        # Discretizers and hard decoder JIT cleanly
+        probs_2d = jnp.array([[0.7, 0.3], [0.5, 0.8]], dtype=jnp.float32)
+        probs_3d = jnp.array([[[0.2, 0.8], [0.6, 0.4]]], dtype=jnp.float32)
+        key = jax.random.PRNGKey(0)
+        assert jax.jit(thresh.discretize)(probs_2d)[0].shape == (2, 2)
+        assert jax.jit(sampler.discretize)(probs_2d, key=key)[0].shape == (4, 2)
+        assert jax.jit(argmax.discretize)(probs_3d)[0].shape == (1, 2)
+        assert jax.jit(cat.discretize)(probs_3d, key=key)[0].shape == (2, 2)
+        mock_res = stx.SimulationResults(
+            x=x_in,
+            t=t,
+            propensities=None,
+            reactions=None,
+            time_overflow=jnp.zeros(2, dtype=bool),
+            species=species,
+        )
+        assert eqx.filter_jit(lambda r, k: maj.decode(r, readout, key=k).assignments)(
+            mock_res, key
+        ).shape == (2, 2)
 
 
 class TestDynamicDecoderResolution:
@@ -331,8 +406,8 @@ class CustomHardDecoder:
     name: str = "custom_hard"
     requires_trajectory: bool = False
 
-    def decode(self, results, readout, *, rng=None, T=None):
-        del rng, T
+    def decode(self, results, readout, *, key=None, T=None):
+        del key, T
         x_t, _ = readout.extract(results)
         n_rep, _, n_vars = x_t.shape
         return DecodedBatch(
