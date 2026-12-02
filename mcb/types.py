@@ -1,0 +1,138 @@
+"""Core data contracts and configuration types for mcb."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import jax
+import numpy as np
+import stochastix as stx
+
+
+@dataclass(frozen=True)
+class MolecularSystem[ReadoutSpecT]:
+    """Compiled CRN system with initial state and readout specification."""
+
+    network: stx.ReactionNetwork
+    x0: dict[str, float | int] | jax.Array | np.ndarray | Any
+    readout: ReadoutSpecT
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SimConfig:
+    """Configuration for exact stochastic simulation via DirectMethod."""
+
+    T: float = 100.0
+    max_steps: int = 100_000
+    n_replicates: int = 64
+    sim_seed: int = 0
+    save_trajectory: bool = False
+    save_propensities: bool = False
+    replicate_batch_size: int | None = None
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.T) and self.T > 0):
+            raise ValueError(f"T must be finite and > 0, got {self.T!r}")
+        if self.max_steps < 1:
+            raise ValueError(f"max_steps must be >= 1, got {self.max_steps!r}")
+        if self.n_replicates < 1:
+            raise ValueError(f"n_replicates must be >= 1, got {self.n_replicates!r}")
+        if self.replicate_batch_size is not None and self.replicate_batch_size < 1:
+            raise ValueError(
+                "replicate_batch_size must be None or >= 1, "
+                f"got {self.replicate_batch_size!r}"
+            )
+
+
+@dataclass(frozen=True)
+class ValidationConfig:
+    """Validation rules and resource limits for compiled MolecularSystems."""
+
+    allow_custom_kinetics: bool = True
+    check_propensity_sanity: bool = True
+    require_integer_x0: bool = False
+    max_species: int | None = None
+    max_reactions: int | None = None
+    max_total_molecules: float | None = None
+    max_reaction_order: int | None = None
+
+
+@dataclass(frozen=True)
+class SimStats:
+    """Summary statistics collected from a simulation run."""
+
+    n_species: int
+    n_reactions: int
+    total_initial_molecules: float
+    n_replicates: int
+    overflow_rate: float
+    mean_final_time: float
+    mean_steps: float | None
+    wall_time_s: float
+
+
+@dataclass(frozen=True)
+class DecodedBatch[SolutionT]:
+    """Hard assignments decoded from simulation results."""
+
+    assignments: SolutionT
+    replicate_ids: np.ndarray | None = None
+    valid: np.ndarray | None = None
+    probs: np.ndarray | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BatchEvaluation:
+    """Problem-specific evaluation results for a batch of candidate assignments."""
+
+    is_solved: np.ndarray
+    score: np.ndarray
+    extra: dict[str, np.ndarray] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class InstanceReport:
+    """Benchmark evaluation report for a single problem instance."""
+
+    instance_id: str
+    problem_metadata: dict[str, Any]
+    sim_stats: SimStats
+    n_assignments: int
+    valid_rate: float
+    solve_rate: float
+    mean_score: float
+    mean_score_valid: float | None
+    best_score: float
+    tts99: float | None
+    decoder_metadata: dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BenchmarkReport:
+    """Aggregated benchmark evaluation report across a suite of instances."""
+
+    problem_name: str
+    suite_name: str
+    submission_name: str
+    decoder_name: str
+    sim_config: SimConfig
+    validation_config: ValidationConfig
+    instance_reports: tuple[InstanceReport, ...]
+    summary: dict[str, float | int | None]
+
+
+__all__ = [
+    "BatchEvaluation",
+    "BenchmarkReport",
+    "DecodedBatch",
+    "InstanceReport",
+    "MolecularSystem",
+    "SimConfig",
+    "SimStats",
+    "ValidationConfig",
+]
