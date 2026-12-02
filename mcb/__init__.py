@@ -1,21 +1,52 @@
-"""Molecular Computer Benchmarks (mcb) core contracts."""
+"""Molecular Computer Benchmarks (mcb) public API."""
 
 from __future__ import annotations
 
-from .decoding.base import (
+from .decoding import (
+    ArgmaxDiscretizer,
+    BernoulliSampler,
     BinaryPairReadout,
+    CategoricalSampler,
     Decoder,
+    DecoderInfo,
     Discretizer,
+    FinalMajorityDecoder,
+    FinalRatioSoftDecoder,
     SoftDecoder,
     SoftToHardDecoder,
+    TailMeanRatioSoftDecoder,
+    ThresholdDiscretizer,
+    list_decoders,
+    make_discretizer,
+    register_decoder,
+    resolve_decoder,
 )
-from .problems.base import (
+from .evaluation import (
+    build_instance_report,
+    compute_tts99,
+    evaluate_submission,
+    summarize_benchmark,
+)
+from .io import (
+    load_report_dict,
+    load_sat3_suite,
+    save_report,
+    save_sat3_suite,
+    to_jsonable,
+)
+from .problems import (
     BenchmarkSuite,
     Problem,
     ProblemInstance,
     ReadoutSpec,
+    SAT3Instance,
+    SAT3Problem,
+    SAT3Readout,
+    generate_random_3sat_instance,
+    generate_random_3sat_suite,
 )
-from .submissions.base import (
+from .simulation import simulate_system
+from .submissions import (
     CRNCompiler,
     FunctionCompiler,
     load_compiler,
@@ -31,27 +62,62 @@ from .types import (
     SimStats,
     ValidationConfig,
 )
+from .validation import (
+    ValidationError,
+    canonicalize_x0,
+    validate_system,
+)
 
 __all__ = [
+    "ArgmaxDiscretizer",
     "BatchEvaluation",
     "BenchmarkReport",
     "BenchmarkSuite",
+    "BernoulliSampler",
     "BinaryPairReadout",
     "CRNCompiler",
+    "CategoricalSampler",
     "DecodedBatch",
     "Decoder",
+    "DecoderInfo",
     "Discretizer",
+    "FinalMajorityDecoder",
+    "FinalRatioSoftDecoder",
     "FunctionCompiler",
     "InstanceReport",
     "MolecularSystem",
     "Problem",
     "ProblemInstance",
     "ReadoutSpec",
+    "SAT3Instance",
+    "SAT3Problem",
+    "SAT3Readout",
     "SimConfig",
     "SimStats",
     "SoftDecoder",
     "SoftToHardDecoder",
+    "TailMeanRatioSoftDecoder",
+    "ThresholdDiscretizer",
     "ValidationConfig",
+    "ValidationError",
+    "build_instance_report",
+    "canonicalize_x0",
+    "compute_tts99",
+    "evaluate_submission",
+    "generate_random_3sat_instance",
+    "generate_random_3sat_suite",
+    "list_decoders",
     "load_compiler",
+    "load_report_dict",
+    "load_sat3_suite",
     "load_symbol",
+    "make_discretizer",
+    "register_decoder",
+    "resolve_decoder",
+    "save_report",
+    "save_sat3_suite",
+    "simulate_system",
+    "summarize_benchmark",
+    "to_jsonable",
+    "validate_system",
 ]

@@ -1,0 +1,161 @@
+"""Evaluation metrics and reporting helpers for benchmark runs."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+
+from mcb.problems.base import ProblemInstance
+from mcb.types import (
+    BatchEvaluation,
+    DecodedBatch,
+    InstanceReport,
+    SimConfig,
+    SimStats,
+)
+
+
+def compute_tts99(solve_rate: float, time_per_run: float) -> float | None:
+    """Compute 99%-confidence time-to-solution (TTS99).
+
+    Returns ``None`` if ``solve_rate <= 0.0``, ``float(time_per_run)`` if
+    ``solve_rate >= 1.0``, and otherwise
+    ``time_per_run * ceil(log(0.01) / log(1 - solve_rate))``.
+    """
+    p = float(solve_rate)
+    t = float(time_per_run)
+    if p <= 0.0:
+        return None
+    if p >= 1.0:
+        return t
+    n_runs = math.ceil(math.log(0.01) / math.log(1.0 - p))
+    return float(t * n_runs)
+
+
+def build_instance_report(
+    instance: ProblemInstance,
+    sim_stats: SimStats,
+    sim_config: SimConfig,
+    decoded: DecodedBatch[Any],
+    eval_batch: BatchEvaluation,
+) -> InstanceReport:
+    """Build an ``InstanceReport`` from simulation statistics and batch evaluation."""
+    is_solved = np.asarray(eval_batch.is_solved, dtype=bool)
+    score = np.asarray(eval_batch.score, dtype=np.float64)
+    if is_solved.ndim != 1 or score.shape != is_solved.shape:
+        raise ValueError(
+            "BatchEvaluation.is_solved and score must be 1D arrays with matching shape; "
+            f"got {is_solved.shape} and {score.shape}"
+        )
+
+    n_assignments = int(is_solved.shape[0])
+    if decoded.valid is None:
+        valid = np.ones(n_assignments, dtype=bool)
+    else:
+        valid = np.asarray(decoded.valid, dtype=bool)
+        if valid.shape != (n_assignments,):
+            raise ValueError(
+                f"decoded.valid must have shape {(n_assignments,)}, got {valid.shape}"
+            )
+
+    if n_assignments == 0:
+        valid_rate = 0.0
+        solve_rate = 0.0
+        mean_score = 0.0
+        mean_score_valid: float | None = None
+        best_score = 0.0
+    else:
+        has_valid = bool(np.any(valid))
+        valid_rate = float(np.mean(valid))
+        solve_rate = float(np.mean(valid & is_solved))
+        mean_score = float(np.mean(np.where(valid, score, 0.0)))
+        mean_score_valid = float(np.mean(score[valid])) if has_valid else None
+        best_score = float(np.max(score[valid])) if has_valid else 0.0
+
+    effective_time = (
+        float(sim_config.T)
+        if decoded.replicate_ids is not None
+        else float(sim_config.T) * float(sim_stats.n_replicates)
+    )
+    tts99 = compute_tts99(solve_rate, effective_time)
+
+    extra: dict[str, Any] = {}
+    if n_assignments > 0 and eval_batch.extra:
+        has_valid = bool(np.any(valid))
+        for key, raw_val in eval_batch.extra.items():
+            arr = np.asarray(raw_val)
+            if arr.shape == (n_assignments,) and np.issubdtype(arr.dtype, np.number):
+                extra[f"mean_{key}"] = float(np.mean(arr[valid])) if has_valid else None
+
+    return InstanceReport(
+        instance_id=instance.instance_id,
+        problem_metadata=instance.to_metadata(),
+        sim_stats=sim_stats,
+        n_assignments=n_assignments,
+        valid_rate=valid_rate,
+        solve_rate=solve_rate,
+        mean_score=mean_score,
+        mean_score_valid=mean_score_valid,
+        best_score=best_score,
+        tts99=tts99,
+        decoder_metadata=dict(decoded.metadata),
+        extra=extra,
+    )
+
+
+def summarize_benchmark(
+    instance_reports: Sequence[InstanceReport],
+) -> dict[str, float | int | None]:
+    """Aggregate per-instance reports into suite-level summary metrics."""
+    n_instances = len(instance_reports)
+    if n_instances == 0:
+        return {
+            "n_instances": 0,
+            "mean_solve_rate": None,
+            "median_solve_rate": None,
+            "instances_solved_rate": None,
+            "mean_score": None,
+            "mean_best_score": None,
+            "mean_valid_rate": None,
+            "mean_overflow_rate": None,
+            "mean_n_species": None,
+            "mean_n_reactions": None,
+            "mean_total_initial_molecules": None,
+            "total_wall_time_s": 0.0,
+        }
+
+    solve_rates = np.array([r.solve_rate for r in instance_reports], dtype=np.float64)
+    return {
+        "n_instances": int(n_instances),
+        "mean_solve_rate": float(np.mean(solve_rates)),
+        "median_solve_rate": float(np.median(solve_rates)),
+        "instances_solved_rate": float(np.mean(solve_rates > 0.0)),
+        "mean_score": float(np.mean([r.mean_score for r in instance_reports])),
+        "mean_best_score": float(np.mean([r.best_score for r in instance_reports])),
+        "mean_valid_rate": float(np.mean([r.valid_rate for r in instance_reports])),
+        "mean_overflow_rate": float(
+            np.mean([r.sim_stats.overflow_rate for r in instance_reports])
+        ),
+        "mean_n_species": float(
+            np.mean([r.sim_stats.n_species for r in instance_reports])
+        ),
+        "mean_n_reactions": float(
+            np.mean([r.sim_stats.n_reactions for r in instance_reports])
+        ),
+        "mean_total_initial_molecules": float(
+            np.mean([r.sim_stats.total_initial_molecules for r in instance_reports])
+        ),
+        "total_wall_time_s": float(
+            sum(r.sim_stats.wall_time_s for r in instance_reports)
+        ),
+    }
+
+
+__all__ = [
+    "build_instance_report",
+    "compute_tts99",
+    "summarize_benchmark",
+]
