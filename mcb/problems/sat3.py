@@ -38,12 +38,11 @@ class SAT3Instance:
         raw = np.asarray(self.clauses)
         if raw.ndim != 2 or raw.shape[1] != 3:
             raise ValueError(f"clauses must have shape (n_clauses, 3), got {raw.shape}")
-        if raw.shape[0] > 0 and not np.issubdtype(raw.dtype, np.integer):
-            raise ValueError(f"clauses must have an integer dtype, got {raw.dtype}")
-
-        arr = np.array(raw, dtype=np.int32, copy=True)
-        if arr.shape[0] > 0:
-            abs_clauses = np.abs(arr.astype(np.int64))
+        if raw.shape[0] > 0:
+            if not np.issubdtype(raw.dtype, np.integer):
+                raise ValueError(f"clauses must have an integer dtype, got {raw.dtype}")
+            raw_i64 = raw.astype(np.int64, copy=False)
+            abs_clauses = np.abs(raw_i64)
             if np.any((abs_clauses < 1) | (abs_clauses > n_vars)):
                 raise ValueError(
                     f"All clause literals must satisfy 1 <= |lit| <= {n_vars}"
@@ -57,6 +56,9 @@ class SAT3Instance:
                 raise ValueError(
                     "Each 3-SAT clause must contain 3 distinct variable indices"
                 )
+            arr = raw_i64.astype(np.int32, copy=True)
+        else:
+            arr = np.empty((0, 3), dtype=np.int32)
 
         arr.flags.writeable = False
         object.__setattr__(self, "clauses", arr)
@@ -89,7 +91,17 @@ class SAT3Instance:
 
         for line in text.splitlines():
             stripped = line.strip()
-            if not stripped or stripped.startswith(("c", "%")):
+            if not stripped or stripped.startswith("c"):
+                continue
+            if stripped.startswith("%"):
+                # SATLIB .cnf files terminate with '%' followed by '0'; treat '%'
+                # after all declared clauses as EOF while still allowing '%' comments.
+                if (
+                    header_seen
+                    and len(parsed_clauses) == expected_clauses
+                    and not current_clause
+                ):
+                    break
                 continue
             if stripped.startswith("p"):
                 if header_seen:

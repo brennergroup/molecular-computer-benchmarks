@@ -113,6 +113,53 @@ class TestValidationFailures:
         with pytest.raises(ValidationError, match="x0"):
             validate_system(system, sat3_problem, small_sat3_instance)
 
+    def test_complex_and_bool_x0_and_config_guards(self) -> None:
+        from mcb.submissions.base import load_compiler
+        from mcb.types import SimConfig
+
+        net, readout = make_simple_binary_network(n_vars=3)
+        complex_np = np.ones((net.n_species,), dtype=np.complex64)
+        with pytest.raises(ValidationError, match="real"):
+            canonicalize_x0(complex_np, net.species)
+        with pytest.raises(ValidationError, match="real"):
+            canonicalize_x0(jnp.asarray(complex_np), net.species)
+        with pytest.raises(ValidationError, match="real"):
+            canonicalize_x0(np.ones((net.n_species,), dtype=bool), net.species)
+        with pytest.raises(ValidationError, match="real"):
+            canonicalize_x0(dict.fromkeys(net.species, True), net.species)
+
+        with pytest.raises(ValidationError, match="MolecularSystem"):
+            validate_system(
+                "not_a_system",  # type: ignore[arg-type]
+                SAT3Problem(),
+                SAT3Instance("s", 3, np.array([[1, 2, 3]], dtype=np.int32)),
+            )
+
+        with pytest.raises(ValueError, match="T must be finite"):
+            SimConfig(T=True)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="max_steps"):
+            SimConfig(max_steps=10.5)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="replicate_batch_size"):
+            SimConfig(replicate_batch_size=True)  # type: ignore[arg-type]
+
+        # load_compiler accepts a callable class
+        compiler = load_compiler("tests.fixtures_submissions:ToyMassActionSATCompiler")
+        assert compiler.name == "toy_mass_action"
+        assert isinstance(
+            compiler.compile(
+                SAT3Instance("s", 3, np.array([[1, 2, 3]], dtype=np.int32))
+            ),
+            MolecularSystem,
+        )
+        assert readout.species_names() == (
+            "x1_T",
+            "x1_F",
+            "x2_T",
+            "x2_F",
+            "x3_T",
+            "x3_F",
+        )
+
     def test_require_integer_x0(
         self, sat3_problem: SAT3Problem, small_sat3_instance: SAT3Instance
     ) -> None:

@@ -216,6 +216,12 @@ class TestAbstentionAndTTS99:
         assert compute_tts99(0.0, 10.0) is None
         assert compute_tts99(-0.5, 10.0) is None
         assert compute_tts99(1.0, 10.0) == 10.0
+        with pytest.raises(ValueError, match="finite"):
+            compute_tts99(float("nan"), 10.0)
+        with pytest.raises(ValueError, match="time_per_run"):
+            compute_tts99(0.5, -1.0)
+        with pytest.raises(ValueError, match="time_per_run"):
+            compute_tts99(0.5, 0.0)
         expected_half = 10.0 * math.ceil(math.log(0.01) / math.log(0.5))
         assert compute_tts99(0.5, 10.0) == pytest.approx(expected_half)
 
@@ -356,3 +362,31 @@ class TestRNGIndependenceAndSerialization:
         assert report_dict["decoder_name"] == "final_majority"
         assert len(report_dict["instance_reports"]) == len(small_sat3_suite.instances)
         assert report_dict["summary"]["n_instances"] == len(small_sat3_suite.instances)
+
+    def test_evaluation_and_serialization_validation_guards(
+        self,
+        tmp_path: Path,
+        sat3_problem: SAT3Problem,
+        small_sat3_suite: BenchmarkSuite[SAT3Instance],
+        toy_mass_action_compiler: ToyMassActionSATCompiler,
+    ) -> None:
+        bad_suite = BenchmarkSuite(
+            name="wrong_problem",
+            problem_name="maxcut",
+            instances=small_sat3_suite.instances,
+        )
+        with pytest.raises(ValueError, match="problem_name"):
+            evaluate_submission(
+                toy_mass_action_compiler,
+                sat3_problem,
+                bad_suite,
+                FinalMajorityDecoder(),
+            )
+
+        bad_json = tmp_path / "bad_suite.json"
+        bad_json.write_text(
+            '{"name": "bad", "problem_name": "3sat", "instances": [{"instance_id": "x", "n_vars": 3, "clauses": [[1.5, 2, 3]]}]}',
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="integer dtype"):
+            load_sat3_suite(bad_json)

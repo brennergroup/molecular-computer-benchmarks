@@ -140,6 +140,12 @@ class TestSAT3InstanceAndDimacs:
                 n_vars=3,
                 clauses=np.array([[1.0, 2.0, 3.0]]),
             )
+        with pytest.raises(ValueError, match="1 <= \\|lit\\|"):
+            SAT3Instance(
+                instance_id="int64_overflow",
+                n_vars=3,
+                clauses=np.array([[2**32 + 1, 2, 3]], dtype=np.int64),
+            )
 
     def test_dimacs_roundtrip_standard(self) -> None:
         inst = generate_random_3sat_instance(
@@ -177,6 +183,13 @@ c Comment inside body
         assert parsed.n_vars == 4
         assert parsed.n_clauses == 3
         assert np.array_equal(parsed.clauses, expected)
+
+    def test_dimacs_satlib_trailing_percent_eof_marker(self) -> None:
+        satlib_text = "c SATLIB format\np cnf 3 1\n1 -2 3 0\n%\n0\n"
+        parsed = SAT3Instance.from_dimacs(satlib_text, instance_id="satlib")
+        assert parsed.n_vars == 3
+        assert parsed.n_clauses == 1
+        assert np.array_equal(parsed.clauses, np.array([[1, -2, 3]], dtype=np.int32))
 
     def test_dimacs_parse_errors(self) -> None:
         with pytest.raises(ValueError, match="Missing 'p cnf'"):

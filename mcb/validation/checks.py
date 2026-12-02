@@ -38,6 +38,32 @@ def canonicalize_x0(x0: Any, species: tuple[str, ...]) -> jax.Array:
             raise ValidationError(
                 f"Initial state dict keys do not match network species: {', '.join(parts)}"
             )
+        for s in species:
+            val = x0[s]
+            if isinstance(val, (bool, complex, np.bool_, np.complexfloating)):
+                raise ValidationError(
+                    f"Initial state x0[{s!r}] must be real-valued, got {type(val).__name__}"
+                )
+    elif isinstance(x0, (np.ndarray, jax.Array)):
+        raw_arr = np.asarray(x0)
+        if np.issubdtype(raw_arr.dtype, np.bool_) or np.issubdtype(
+            raw_arr.dtype, np.complexfloating
+        ):
+            raise ValidationError(
+                f"Initial state x0 must be real-valued, got {raw_arr.dtype}"
+            )
+    else:
+        try:
+            raw_arr = np.asarray(x0)
+        except (TypeError, ValueError):
+            raw_arr = None
+        if raw_arr is not None and (
+            np.issubdtype(raw_arr.dtype, np.bool_)
+            or np.issubdtype(raw_arr.dtype, np.complexfloating)
+        ):
+            raise ValidationError(
+                f"Initial state x0 must be real-valued, got {raw_arr.dtype}"
+            )
 
     try:
         x0_conv = jnp.asarray(x0) if isinstance(x0, np.ndarray) else x0
@@ -68,6 +94,8 @@ def validate_system(
     Returns the canonicalized initial state array of shape ``(n_species,)``.
     Raises ``ValidationError`` if any check fails.
     """
+    if not isinstance(system, MolecularSystem):
+        raise ValidationError(f"Expected MolecularSystem, got {type(system).__name__}")
     network = system.network
     if not isinstance(network, stx.ReactionNetwork):
         raise ValidationError(

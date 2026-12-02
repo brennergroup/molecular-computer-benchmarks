@@ -458,6 +458,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ValidationError,
         ValueError,
         TypeError,
+        KeyError,
+        OSError,
         FileNotFoundError,
         ImportError,
         AttributeError,

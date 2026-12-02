@@ -282,6 +282,36 @@ class TestMultiClassDiscretizers:
         assert np.array_equal(a1, a2)
         assert np.array_equal(r1, r2)
 
+    def test_nonfinite_and_out_of_range_probs_rejected_by_discretizers(self) -> None:
+        with pytest.raises(ValueError, match="finite"):
+            ThresholdDiscretizer().discretize(np.array([np.nan, 0.8]))
+        with pytest.raises(ValueError, match=r"\[0\.0, 1\.0\]"):
+            ThresholdDiscretizer().discretize(np.array([-0.1, 0.8]))
+        with pytest.raises(ValueError, match="finite"):
+            BernoulliSampler().discretize(
+                np.array([np.inf, 0.2]), rng=np.random.default_rng(0)
+            )
+        with pytest.raises(ValueError, match=r"\[0\.0, 1\.0\]"):
+            BernoulliSampler().discretize(
+                np.array([1.2, 0.2]), rng=np.random.default_rng(0)
+            )
+        with pytest.raises(ValueError, match="finite"):
+            ArgmaxDiscretizer().discretize(np.array([[np.nan, 0.9]]))
+
+    def test_tail_mean_ratio_rejects_invalid_horizon(self) -> None:
+        species = ("x1_T", "x1_F")
+        readout = SAT3Readout(var_species=(("x1_T", "x1_F"),))
+        results = _make_mock_results(
+            np.array([[[1.0, 1.0], [2.0, 1.0]]]),
+            np.array([[0.0, 1.0]]),
+            species,
+        )
+        decoder = TailMeanRatioSoftDecoder()
+        with pytest.raises(ValueError, match="T must be finite"):
+            decoder.decode_probs(results, readout, T=-1.0)
+        with pytest.raises(ValueError, match="T must be finite"):
+            decoder.decode_probs(results, readout, T=float("nan"))
+
 
 class TestDynamicDecoderResolution:
     """Tests for resolve_decoder with file.py:symbol and hard+discretizer errors."""

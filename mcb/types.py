@@ -34,17 +34,38 @@ class SimConfig:
     replicate_batch_size: int | None = None
 
     def __post_init__(self) -> None:
-        if not (math.isfinite(self.T) and self.T > 0):
+        if isinstance(self.T, bool) or not (
+            isinstance(self.T, (int, float, np.integer, np.floating))
+            and math.isfinite(float(self.T))
+            and float(self.T) > 0
+        ):
             raise ValueError(f"T must be finite and > 0, got {self.T!r}")
+        for field_name, value in (
+            ("max_steps", self.max_steps),
+            ("n_replicates", self.n_replicates),
+            ("sim_seed", self.sim_seed),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+                raise TypeError(
+                    f"{field_name} must be an integer, got {type(value).__name__}"
+                )
         if self.max_steps < 1:
             raise ValueError(f"max_steps must be >= 1, got {self.max_steps!r}")
         if self.n_replicates < 1:
             raise ValueError(f"n_replicates must be >= 1, got {self.n_replicates!r}")
-        if self.replicate_batch_size is not None and self.replicate_batch_size < 1:
-            raise ValueError(
-                "replicate_batch_size must be None or >= 1, "
-                f"got {self.replicate_batch_size!r}"
-            )
+        if self.replicate_batch_size is not None:
+            if isinstance(self.replicate_batch_size, bool) or not isinstance(
+                self.replicate_batch_size, (int, np.integer)
+            ):
+                raise TypeError(
+                    "replicate_batch_size must be an integer or None, "
+                    f"got {type(self.replicate_batch_size).__name__}"
+                )
+            if self.replicate_batch_size < 1:
+                raise ValueError(
+                    "replicate_batch_size must be None or >= 1, "
+                    f"got {self.replicate_batch_size!r}"
+                )
 
 
 @dataclass(frozen=True)

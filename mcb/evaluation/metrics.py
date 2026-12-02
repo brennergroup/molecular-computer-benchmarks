@@ -27,6 +27,10 @@ def compute_tts99(solve_rate: float, time_per_run: float) -> float | None:
     """
     p = float(solve_rate)
     t = float(time_per_run)
+    if not math.isfinite(p):
+        raise ValueError(f"solve_rate must be finite, got {solve_rate!r}")
+    if not (math.isfinite(t) and t > 0.0):
+        raise ValueError(f"time_per_run must be finite and > 0, got {time_per_run!r}")
     if p <= 0.0:
         return None
     if p >= 1.0:

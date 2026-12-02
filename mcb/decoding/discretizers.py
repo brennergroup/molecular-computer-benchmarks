@@ -101,6 +101,10 @@ class ThresholdDiscretizer:
     ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
         """Threshold ``(R, n_vars)`` or ``(n_vars,)`` probabilities into booleans."""
         arr = np.asarray(probs, dtype=np.float64)
+        if not np.all(np.isfinite(arr)) or np.any((arr < 0.0) | (arr > 1.0)):
+            raise ValueError(
+                "ThresholdDiscretizer probs must be finite and in [0.0, 1.0]"
+            )
         if arr.ndim == 1:
             arr = arr[None, :]
             replicate_ids: np.ndarray | None = None
@@ -141,6 +145,8 @@ class BernoulliSampler:
             raise ValueError("rng must be provided for BernoulliSampler")
 
         arr = np.asarray(probs, dtype=np.float64)
+        if not np.all(np.isfinite(arr)) or np.any((arr < 0.0) | (arr > 1.0)):
+            raise ValueError("BernoulliSampler probs must be finite and in [0.0, 1.0]")
         if arr.ndim == 1:
             n_vars = arr.shape[0]
             draws = rng.random((self.n_samples, n_vars)) < arr[None, :]
@@ -191,6 +197,8 @@ class ArgmaxDiscretizer:
             raise ValueError(
                 f"Last axis size must be >= 1 for ArgmaxDiscretizer, got {arr.shape}"
             )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("ArgmaxDiscretizer probs must be finite")
         assignments = np.argmax(arr, axis=-1).astype(np.int64, copy=False)
         return assignments, replicate_ids, None
 

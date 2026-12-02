@@ -29,6 +29,11 @@ def evaluate_submission(
     decode_seed: int = 0,
 ) -> BenchmarkReport:
     """Compile, validate, simulate, decode, and score a submission across a suite."""
+    if suite.problem_name != problem.name:
+        raise ValueError(
+            f"Suite problem_name {suite.problem_name!r} does not match "
+            f"problem {problem.name!r}"
+        )
     base_sim_key = jax.random.PRNGKey(sim_config.sim_seed)
     n_instances = len(suite.instances)
     decode_rngs = [

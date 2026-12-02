@@ -180,7 +180,7 @@ register_decoder(
     name="tail_mean_ratio",
     kind="soft",
     requires_trajectory=True,
-    description="Soft decoder averaging true / (true + false) ratios over a tail grid.",
+    description="Soft decoder computing tail-mean true / (true + false) count ratios.",
     factory=TailMeanRatioSoftDecoder,
 )
 

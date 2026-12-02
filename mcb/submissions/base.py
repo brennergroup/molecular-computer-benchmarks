@@ -97,16 +97,14 @@ def load_compiler(spec: str) -> CRNCompiler[Any, Any]:
     """Load a CRNCompiler class, instance, or callable from a symbol spec."""
     obj = load_symbol(spec)
     if isinstance(obj, type):
-        instance = obj()
-        if not isinstance(instance, CRNCompiler):
-            raise TypeError(
-                f"Instantiated {spec!r} ({type(instance).__name__}) does not satisfy CRNCompiler"
-            )
-        return instance
+        obj = obj()
     if isinstance(obj, CRNCompiler):
         return obj
     if callable(obj):
-        return FunctionCompiler(obj, name=getattr(obj, "__name__", spec))
+        return FunctionCompiler(
+            obj,
+            name=getattr(obj, "__name__", type(obj).__name__),
+        )
     raise TypeError(
         f"Loaded object {spec!r} ({type(obj).__name__}) is neither a CRNCompiler nor callable"
     )

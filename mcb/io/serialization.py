@@ -44,7 +44,9 @@ def save_report(report: BenchmarkReport, path: str | Path) -> Path:
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     payload = to_jsonable(report)
-    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_path.write_text(
+        json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     return out_path
 
 
@@ -75,7 +77,9 @@ def save_sat3_suite(suite: BenchmarkSuite[SAT3Instance], path: str | Path) -> Pa
             for inst in suite.instances
         ],
     }
-    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    out_path.write_text(
+        json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     return out_path
 
 
@@ -92,18 +96,42 @@ def load_sat3_suite(path: str | Path) -> BenchmarkSuite[SAT3Instance]:
                 f"Suite file {path} is missing required key {required_key!r}"
             )
 
+    raw_instances = data["instances"]
+    if not isinstance(raw_instances, list):
+        raise TypeError(
+            f"Suite file {path} 'instances' must be a list, got {type(raw_instances).__name__}"
+        )
+
     instances: list[SAT3Instance] = []
-    for item in data["instances"]:
+    for idx, item in enumerate(raw_instances):
+        if not isinstance(item, dict):
+            raise TypeError(
+                f"Suite file {path} instances[{idx}] must be an object, got {type(item).__name__}"
+            )
+        for item_key in ("instance_id", "n_vars", "clauses"):
+            if item_key not in item:
+                raise ValueError(
+                    f"Suite file {path} instances[{idx}] is missing required key {item_key!r}"
+                )
         raw_clauses = item["clauses"]
+        if not isinstance(raw_clauses, list):
+            raise TypeError(
+                f"Suite file {path} instances[{idx}].clauses must be a list"
+            )
         clauses = (
-            np.array(raw_clauses, dtype=np.int32)
+            np.asarray(raw_clauses)
             if len(raw_clauses) > 0
             else np.empty((0, 3), dtype=np.int32)
         )
+        n_vars_val = item["n_vars"]
+        if isinstance(n_vars_val, bool) or not isinstance(n_vars_val, int):
+            raise TypeError(
+                f"Suite file {path} instances[{idx}].n_vars must be an integer, got {n_vars_val!r}"
+            )
         instances.append(
             SAT3Instance(
                 instance_id=str(item["instance_id"]),
-                n_vars=int(item["n_vars"]),
+                n_vars=n_vars_val,
                 clauses=clauses,
             )
         )

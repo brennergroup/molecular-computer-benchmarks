@@ -108,7 +108,7 @@ class FinalRatioSoftDecoder:
 
 
 class TailMeanRatioSoftDecoder:
-    """Soft decoder averaging ``x_T / (x_T + x_F)`` over a tail time grid."""
+    """Soft decoder computing ``mean(x_T) / (mean(x_T) + mean(x_F))`` over a tail grid."""
 
     def __init__(self, tail_fraction: float = 0.2, n_grid: int = 20) -> None:
         if isinstance(tail_fraction, bool) or not isinstance(
@@ -146,7 +146,20 @@ class TailMeanRatioSoftDecoder:
                 f"Expected a BinaryPairReadout, got {type(readout).__name__}"
             )
 
-        t_end = float(T) if T is not None else float(jnp.max(results.t[..., -1]))
+        if T is not None:
+            if isinstance(T, bool) or not (
+                isinstance(T, (int, float, np.integer, np.floating))
+                and math.isfinite(float(T))
+                and float(T) >= 0.0
+            ):
+                raise ValueError(f"T must be finite and >= 0, got {T!r}")
+            t_end = float(T)
+        else:
+            t_end = float(jnp.max(results.t[..., -1]))
+            if not (math.isfinite(t_end) and t_end >= 0.0):
+                raise ValueError(
+                    f"Simulation final time must be finite and >= 0, got {t_end!r}"
+                )
         t_start = (1.0 - self.tail_fraction) * t_end
         t_grid = jnp.linspace(t_start, t_end, self.n_grid)
         # stochastix requires time_kernel_bw=0 whenever save_propensities=False.

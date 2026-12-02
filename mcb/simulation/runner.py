@@ -117,7 +117,15 @@ def simulate_system(
         for start in range(0, config.n_replicates, batch_size)
     ]
     results = _concat_sim_results(chunks)
-    jax.block_until_ready(results.t)
+    jax.block_until_ready(
+        (
+            results.x,
+            results.t,
+            results.time_overflow,
+            results.reactions,
+            results.propensities,
+        )
+    )
     wall_time_s = time.perf_counter() - t_start
 
     mean_steps = (
