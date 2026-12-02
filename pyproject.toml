@@ -1,0 +1,18 @@
+[project]
+name = "molecular-computer-benchmarks"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "jax>=0.12.1",
+    "stochastix>=0.3.1",
+]
+
+[project.optional-dependencies]
+cuda12 = [
+    "jax[cuda12]>=0.12.1",
+]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+]
