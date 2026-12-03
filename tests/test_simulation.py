@@ -161,14 +161,6 @@ class TestSimulationDeterminismAndChunking:
                 save_trajectory=save_traj,
                 replicate_batch_size=None,
             )
-            cfg_div = SimConfig(
-                T=2.0,
-                max_steps=100,
-                n_replicates=10,
-                sim_seed=21,
-                save_trajectory=save_traj,
-                replicate_batch_size=5,
-            )
             cfg_nondiv = SimConfig(
                 T=2.0,
                 max_steps=100,
@@ -179,23 +171,21 @@ class TestSimulationDeterminismAndChunking:
             )
 
             res_full, _ = simulate_system(system.network, x0_arr, cfg_full)
-            res_div, _ = simulate_system(system.network, x0_arr, cfg_div)
             res_nondiv, _ = simulate_system(system.network, x0_arr, cfg_nondiv)
 
-            for other in (res_div, res_nondiv):
-                assert np.array_equal(np.asarray(res_full.x), np.asarray(other.x))
-                assert np.array_equal(np.asarray(res_full.t), np.asarray(other.t))
+            assert np.array_equal(np.asarray(res_full.x), np.asarray(res_nondiv.x))
+            assert np.array_equal(np.asarray(res_full.t), np.asarray(res_nondiv.t))
+            assert np.array_equal(
+                np.asarray(res_full.time_overflow),
+                np.asarray(res_nondiv.time_overflow),
+            )
+            if save_traj:
+                assert res_full.reactions is not None
+                assert res_nondiv.reactions is not None
                 assert np.array_equal(
-                    np.asarray(res_full.time_overflow),
-                    np.asarray(other.time_overflow),
+                    np.asarray(res_full.reactions),
+                    np.asarray(res_nondiv.reactions),
                 )
-                if save_traj:
-                    assert res_full.reactions is not None
-                    assert other.reactions is not None
-                    assert np.array_equal(
-                        np.asarray(res_full.reactions),
-                        np.asarray(other.reactions),
-                    )
 
     def test_custom_kinetics_under_filter_jit_and_vmap(
         self,

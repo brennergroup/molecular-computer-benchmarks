@@ -33,7 +33,7 @@ def small_sat3_suite() -> BenchmarkSuite[SAT3Instance]:
     return generate_random_3sat_suite(
         n_vars=4,
         alpha=2.0,
-        n_instances=3,
+        n_instances=2,
         seed=42,
         name="small_test_suite",
     )

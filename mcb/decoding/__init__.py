@@ -1,4 +1,4 @@
-"""Decoding protocols, discretizers, baseline binary decoders, and registry."""
+"""Decoding abstract base classes, discretizers, baseline binary decoders, and registry."""
 
 from __future__ import annotations
 

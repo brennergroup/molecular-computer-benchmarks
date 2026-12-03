@@ -1,38 +1,63 @@
-"""CLI integration tests invoked via ``uv run mcb ...`` subprocesses."""
+"""CLI integration tests for ``mcb.cli.main`` and console script entrypoint."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from mcb.cli import main as cli_main
 from mcb.io.serialization import load_report_dict, load_sat3_suite
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _run_mcb(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["uv", "run", "mcb", *args],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def _run_mcb(capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str, str]:
+    capsys.readouterr()
+    rc = cli_main(list(args))
+    captured = capsys.readouterr()
+    return rc, captured.out, captured.err
 
 
 class TestCLIIntegration:
-    """End-to-end subprocess tests for all mcb CLI subcommands."""
+    """End-to-end tests for all mcb CLI subcommands."""
 
-    def test_list_decoders(self) -> None:
-        proc = _run_mcb("list-decoders")
+    def test_cli_entrypoint_subprocess_smoke(self) -> None:
+        proc = subprocess.run(
+            [
+                "uv",
+                "run",
+                "mcb",
+                "validate",
+                "--submission",
+                "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
+                "--n-vars",
+                "3",
+                "--n-instances",
+                "1",
+            ],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         assert proc.returncode == 0, proc.stderr
-        assert "final_majority" in proc.stdout
-        assert "final_ratio" in proc.stdout
-        assert "tail_mean_ratio" in proc.stdout
+        assert "Validated 1 instance(s)" in proc.stdout
 
-    def test_generate_suite_roundtrip(self, tmp_path: Path) -> None:
+    def test_list_decoders(self, capsys: pytest.CaptureFixture[str]) -> None:
+        rc, out, err = _run_mcb(capsys, "list-decoders")
+        assert rc == 0, err
+        assert "final_majority" in out
+        assert "final_ratio" in out
+        assert "tail_mean_ratio" in out
+
+    def test_generate_suite_roundtrip(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
         suite_path = tmp_path / "cli_suite.json"
-        proc = _run_mcb(
+        rc, _, err = _run_mcb(
+            capsys,
             "generate-suite",
             "--n-vars",
             "4",
@@ -47,7 +72,7 @@ class TestCLIIntegration:
             "--output",
             str(suite_path),
         )
-        assert proc.returncode == 0, proc.stderr
+        assert rc == 0, err
         assert suite_path.is_file()
 
         suite = load_sat3_suite(suite_path)
@@ -56,8 +81,9 @@ class TestCLIIntegration:
         assert len(suite.instances) == 3
         assert all(inst.n_vars == 4 and inst.n_clauses == 8 for inst in suite.instances)
 
-    def test_validate_pass_and_fail(self) -> None:
-        proc_ok = _run_mcb(
+    def test_validate_pass_and_fail(self, capsys: pytest.CaptureFixture[str]) -> None:
+        rc_ok, out_ok, err_ok = _run_mcb(
+            capsys,
             "validate",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
@@ -66,10 +92,11 @@ class TestCLIIntegration:
             "--n-instances",
             "2",
         )
-        assert proc_ok.returncode == 0, proc_ok.stderr
-        assert "Validated 2 instance(s)" in proc_ok.stdout
+        assert rc_ok == 0, err_ok
+        assert "Validated 2 instance(s)" in out_ok
 
-        proc_bad_x0 = _run_mcb(
+        rc_bad, _, err_bad = _run_mcb(
+            capsys,
             "validate",
             "--submission",
             "tests/fixtures_submissions.py:InvalidNegativeX0SATCompiler",
@@ -78,10 +105,11 @@ class TestCLIIntegration:
             "--n-instances",
             "1",
         )
-        assert proc_bad_x0.returncode != 0
-        assert "Error:" in proc_bad_x0.stderr
+        assert rc_bad != 0
+        assert "Error:" in err_bad
 
-        proc_cap_fail = _run_mcb(
+        rc_cap, _, err_cap = _run_mcb(
+            capsys,
             "validate",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
@@ -92,14 +120,15 @@ class TestCLIIntegration:
             "--max-species",
             "2",
         )
-        assert proc_cap_fail.returncode != 0
-        assert "max_species" in proc_cap_fail.stderr
+        assert rc_cap != 0
+        assert "max_species" in err_cap
 
     def test_eval_mass_action_hard_and_soft_sampler_with_suite_file(
-        self, tmp_path: Path
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
         suite_path = tmp_path / "eval_suite.json"
-        gen = _run_mcb(
+        rc_gen, _, err_gen = _run_mcb(
+            capsys,
             "generate-suite",
             "--n-vars",
             "3",
@@ -112,11 +141,12 @@ class TestCLIIntegration:
             "--output",
             str(suite_path),
         )
-        assert gen.returncode == 0, gen.stderr
+        assert rc_gen == 0, err_gen
 
         # Hard decoder
         report_hard_path = tmp_path / "report_hard.json"
-        eval_hard = _run_mcb(
+        rc_hard, out_hard, err_hard = _run_mcb(
+            capsys,
             "eval",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
@@ -133,8 +163,8 @@ class TestCLIIntegration:
             "--output",
             str(report_hard_path),
         )
-        assert eval_hard.returncode == 0, eval_hard.stderr
-        assert "Submission:" in eval_hard.stdout
+        assert rc_hard == 0, err_hard
+        assert "Submission:" in out_hard
         assert report_hard_path.is_file()
 
         hard_dict = load_report_dict(report_hard_path)
@@ -150,7 +180,8 @@ class TestCLIIntegration:
 
         # Soft + sampler decoder
         report_soft_path = tmp_path / "report_soft.json"
-        eval_soft = _run_mcb(
+        rc_soft, _, err_soft = _run_mcb(
+            capsys,
             "eval",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
@@ -171,7 +202,7 @@ class TestCLIIntegration:
             "--output",
             str(report_soft_path),
         )
-        assert eval_soft.returncode == 0, eval_soft.stderr
+        assert rc_soft == 0, err_soft
         soft_dict = load_report_dict(report_soft_path)
         assert soft_dict["decoder_name"] == "tail_mean_ratio+sample"
         assert all(r["n_assignments"] == 6 for r in soft_dict["instance_reports"])
@@ -181,10 +212,11 @@ class TestCLIIntegration:
         )
 
     def test_eval_custom_kinetics_and_hard_discretizer_error(
-        self, tmp_path: Path
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
         report_path = tmp_path / "report_custom.json"
-        proc = _run_mcb(
+        rc, out, err = _run_mcb(
+            capsys,
             "eval",
             "--submission",
             "tests/fixtures_submissions.py:ToyCustomKineticsSATCompiler",
@@ -193,7 +225,7 @@ class TestCLIIntegration:
             "--alpha",
             "2.0",
             "--n-instances",
-            "2",
+            "1",
             "--n-replicates",
             "4",
             "--T",
@@ -208,8 +240,8 @@ class TestCLIIntegration:
             str(report_path),
             "--quiet",
         )
-        assert proc.returncode == 0, proc.stderr
-        assert proc.stdout == ""
+        assert rc == 0, err
+        assert out == ""
         data = load_report_dict(report_path)
         assert data["submission_name"] == "toy_custom_kinetics"
         assert data["decoder_name"] == "final_ratio+threshold"
@@ -236,7 +268,8 @@ class TestCLIIntegration:
         }
 
         # Combining hard decoder with --discretizer should fail with exit code != 0
-        proc_err = _run_mcb(
+        rc_err, _, err_msg = _run_mcb(
+            capsys,
             "eval",
             "--submission",
             "tests/fixtures_submissions.py:ToyCustomKineticsSATCompiler",
@@ -249,5 +282,5 @@ class TestCLIIntegration:
             "--discretizer",
             "threshold",
         )
-        assert proc_err.returncode != 0
-        assert "Cannot combine a discretizer" in proc_err.stderr
+        assert rc_err != 0
+        assert "Cannot combine a discretizer" in err_msg

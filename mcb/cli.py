@@ -370,7 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--decode-seed",
         type=int,
         default=0,
-        help="Base NumPy seed for decoding RNGs (default: 0).",
+        help="Base JAX PRNG seed for decoding (default: 0).",
     )
     _add_validation_args(eval_parser)
     eval_parser.add_argument(

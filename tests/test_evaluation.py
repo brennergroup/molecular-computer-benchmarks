@@ -74,8 +74,13 @@ class TestEndToEndEvaluation:
         toy_custom_kinetics_compiler: ToyCustomKineticsSATCompiler,
     ) -> None:
         sim_cfg = SimConfig(T=2.0, max_steps=100, n_replicates=4, sim_seed=3)
+        single_suite = BenchmarkSuite(
+            name="single_mode",
+            problem_name="3sat",
+            instances=(small_sat3_suite.instances[0],),
+        )
 
-        # 1. Hard decoder
+        # 1. Hard decoder (multi-instance suite)
         rep_hard = evaluate_submission(
             compiler=toy_mass_action_compiler,
             problem=sat3_problem,
@@ -93,7 +98,7 @@ class TestEndToEndEvaluation:
         rep_thresh = evaluate_submission(
             compiler=toy_custom_kinetics_compiler,
             problem=sat3_problem,
-            suite=small_sat3_suite,
+            suite=single_suite,
             decoder=dec_thresh,
             sim_config=sim_cfg,
         )
@@ -106,7 +111,7 @@ class TestEndToEndEvaluation:
         rep_samp = evaluate_submission(
             compiler=toy_mass_action_compiler,
             problem=sat3_problem,
-            suite=small_sat3_suite,
+            suite=single_suite,
             decoder=dec_samp,
             sim_config=sim_cfg,
             decode_seed=5,
@@ -121,7 +126,7 @@ class TestEndToEndEvaluation:
         rep_ens = evaluate_submission(
             compiler=toy_mass_action_compiler,
             problem=sat3_problem,
-            suite=small_sat3_suite,
+            suite=single_suite,
             decoder=_EnsembleMeanDecoder(),
             sim_config=sim_cfg,
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 from typing import Any
@@ -51,7 +52,33 @@ def _require_bool(value: Any, label: str) -> bool:
     return value
 
 
+def _values_equal(a: Any, b: Any) -> bool:
+    if isinstance(a, (jax.Array, np.ndarray)) or isinstance(b, (jax.Array, np.ndarray)):
+        return bool(np.array_equal(np.asarray(a), np.asarray(b)))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_values_equal(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return (
+            type(a) is type(b)
+            and len(a) == len(b)
+            and all(_values_equal(x, y) for x, y in zip(a, b, strict=True))
+        )
+    return bool(a == b)
+
+
 def _assert_trees_equal(lhs: Any, rhs: Any, label: str) -> None:
+    if isinstance(lhs, DecodedBatch) and isinstance(rhs, DecodedBatch):
+        _assert_trees_equal(
+            (lhs.assignments, lhs.replicate_ids, lhs.valid, lhs.probs),
+            (rhs.assignments, rhs.replicate_ids, rhs.valid, rhs.probs),
+            label,
+        )
+        if not _values_equal(lhs.metadata, rhs.metadata):
+            raise ContractError(
+                f"{label} metadata is non-deterministic for identical inputs/keys"
+            )
+        return
+
     lhs_leaves, lhs_def = jax.tree_util.tree_flatten(lhs)
     rhs_leaves, rhs_def = jax.tree_util.tree_flatten(rhs)
     if lhs_def != rhs_def:
@@ -63,6 +90,20 @@ def _assert_trees_equal(lhs: Any, rhs: Any, label: str) -> None:
             raise ContractError(
                 f"{label} leaf {idx} is non-deterministic for identical inputs/keys"
             )
+
+
+def _check_readout_species(readout: ReadoutSpec, network: stx.ReactionNetwork) -> None:
+    names = readout.species_names()
+    if not isinstance(names, tuple) or not all(isinstance(s, str) for s in names):
+        raise ContractError(
+            f"readout.species_names() must return a tuple[str, ...], got {names!r}"
+        )
+    net_species = set(network.species)
+    missing = [s for s in names if s not in net_species]
+    if missing:
+        raise ContractError(
+            f"readout.species_names() contains unknown network species {missing!r}"
+        )
 
 
 def _check_replicate_ids_array(
@@ -109,6 +150,7 @@ def _default_sat3_instance(n_vars: int = 4) -> SAT3Instance:
     )
 
 
+@functools.lru_cache(maxsize=8)
 def _simulate_binary_fixture(
     *,
     n_vars: int = 4,
@@ -196,6 +238,7 @@ def check_compiler_contract(
         x0_arr = validate_system(system, target_problem, target_instance, val_cfg)
     except (ValidationError, TypeError, ValueError) as exc:
         raise ContractError(f"validate_system failed: {exc}") from exc
+    _check_readout_species(system.readout, system.network)
 
     if run_simulation:
         cfg = (
@@ -419,6 +462,14 @@ def check_decoder_contract(
         )
     if decoded1.valid is not None:
         _check_valid_mask(decoded1.valid, n_assignments, "decoded.valid")
+    if decoded1.probs is not None:
+        probs_arr = jnp.asarray(decoded1.probs)
+        if not jnp.issubdtype(probs_arr.dtype, jnp.floating) or not bool(
+            jnp.all(jnp.isfinite(probs_arr))
+        ):
+            raise ContractError(
+                "decoded.probs must contain finite floating-point values"
+            )
 
     decoded_none_t = decoder.decode(
         target_results, target_readout, key=prng_key, T=None
@@ -428,10 +479,26 @@ def check_decoder_contract(
             "decoder.decode(..., T=None) must return DecodedBatch, "
             f"got {type(decoded_none_t).__name__}"
         )
+    if not isinstance(decoded_none_t.metadata, dict):
+        raise ContractError(
+            "decoder.decode(..., T=None).metadata must be a dict, "
+            f"got {type(decoded_none_t.metadata).__name__}"
+        )
     if jnp.asarray(decoded_none_t.assignments).shape != assigns.shape:
         raise ContractError(
             "decoder.decode(..., T=None) changed assignments shape from "
             f"{assigns.shape} to {jnp.asarray(decoded_none_t.assignments).shape}"
+        )
+    if decoded_none_t.replicate_ids is not None:
+        _check_replicate_ids_array(
+            decoded_none_t.replicate_ids,
+            n_assignments,
+            inferred_replicates,
+            "decoded(..., T=None).replicate_ids",
+        )
+    if decoded_none_t.valid is not None:
+        _check_valid_mask(
+            decoded_none_t.valid, n_assignments, "decoded(..., T=None).valid"
         )
 
     do_report = (
@@ -621,6 +688,7 @@ def check_problem_contract(
         validate_system(system, problem, instance)
     except (ValidationError, TypeError, ValueError) as exc:
         raise ContractError(f"validate_system failed: {exc}") from exc
+    _check_readout_species(system.readout, system.network)
 
     if valid_assignments is None:
         if isinstance(instance, SAT3Instance):
@@ -632,7 +700,12 @@ def check_problem_contract(
     else:
         assigns = valid_assignments
 
-    n_expected = int(jnp.asarray(assigns).shape[0])
+    assigns_arr = jnp.asarray(assigns)
+    if assigns_arr.ndim < 1:
+        raise ValueError(
+            f"valid_assignments must be at least 1D, got shape {assigns_arr.shape}"
+        )
+    n_expected = int(assigns_arr.shape[0])
     eval_batch = problem.evaluate_batch(instance, assigns)
     if not isinstance(eval_batch, BatchEvaluation):
         raise ContractError(
@@ -645,9 +718,13 @@ def check_problem_contract(
             f"BatchEvaluation.is_solved must have bool dtype and shape {(n_expected,)}, "
             f"got dtype={is_solved.dtype}, shape={is_solved.shape}"
         )
-    if not jnp.issubdtype(score.dtype, jnp.number) or score.shape != (n_expected,):
+    if (
+        not jnp.issubdtype(score.dtype, jnp.number)
+        or jnp.issubdtype(score.dtype, jnp.complexfloating)
+        or score.shape != (n_expected,)
+    ):
         raise ContractError(
-            f"BatchEvaluation.score must be numeric with shape {(n_expected,)}, "
+            f"BatchEvaluation.score must be real numeric with shape {(n_expected,)}, "
             f"got dtype={score.dtype}, shape={score.shape}"
         )
     if n_expected > 0 and not bool(jnp.all(jnp.isfinite(score))):
@@ -677,10 +754,26 @@ def check_problem_contract(
             "Empty evaluate_batch must return bool is_solved of shape (0,), "
             f"got dtype={empty_solved.dtype}, shape={empty_solved.shape}"
         )
-    if empty_score.shape != (0,):
+    if (
+        not jnp.issubdtype(empty_score.dtype, jnp.number)
+        or jnp.issubdtype(empty_score.dtype, jnp.complexfloating)
+        or empty_score.shape != (0,)
+    ):
         raise ContractError(
-            f"Empty evaluate_batch must return score of shape (0,), got {empty_score.shape}"
+            "Empty evaluate_batch must return real numeric score of shape (0,), "
+            f"got dtype={empty_score.dtype}, shape={empty_score.shape}"
         )
+    if not isinstance(empty_batch.extra, dict):
+        raise ContractError(
+            f"Empty BatchEvaluation.extra must be a dict, got {type(empty_batch.extra).__name__}"
+        )
+    for k, v in empty_batch.extra.items():
+        v_arr = jnp.asarray(v)
+        if v_arr.shape != (0,):
+            raise ContractError(
+                f"Empty BatchEvaluation.extra[{k!r}] must have shape (0,), "
+                f"got {v_arr.shape}"
+            )
 
     sim_cfg = SimConfig(T=1.0, max_steps=10, n_replicates=max(1, n_expected))
     sim_stats = SimStats(

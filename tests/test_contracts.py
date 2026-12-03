@@ -9,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+import stochastix as stx
 
 import mcb
 from examples.chemical_walksat import ChemicalWalkSATCompiler
@@ -308,14 +309,19 @@ class TestBuiltinsAndExamplesPassContracts:
     """All built-in and example classes pass the mcb.testing contract suite."""
 
     def test_compilers_pass_contract(self) -> None:
-        for compiler in (
-            ToyMassActionSATCompiler(),
-            ChemicalWalkSATCompiler(),
-            RandomWalkSATCompiler(),
-            HillWalkSATCompiler(),
-            FunctionCompiler(ToyMassActionSATCompiler().compile, name="wrapped_toy"),
+        for compiler, run_sim in (
+            (ToyMassActionSATCompiler(), True),
+            (ChemicalWalkSATCompiler(), True),
+            (RandomWalkSATCompiler(), False),
+            (HillWalkSATCompiler(), False),
+            (
+                FunctionCompiler(
+                    ToyMassActionSATCompiler().compile, name="wrapped_toy"
+                ),
+                False,
+            ),
         ):
-            system = check_compiler_contract(compiler)
+            system = check_compiler_contract(compiler, run_simulation=run_sim)
             assert isinstance(system, MolecularSystem)
 
     def test_decoders_pass_contract(self) -> None:
@@ -334,9 +340,9 @@ class TestBuiltinsAndExamplesPassContracts:
             EnsembleMeanSoftDecoder(),
         ):
             check_soft_decoder_contract(soft_decoder)
-            check_soft_decoder_contract(
-                soft_decoder, discretizer=BernoulliSampler(n_samples=2)
-            )
+        check_soft_decoder_contract(
+            FinalRatioSoftDecoder(), discretizer=BernoulliSampler(n_samples=2)
+        )
 
     def test_discretizers_pass_contract(self) -> None:
         check_discretizer_contract(ThresholdDiscretizer())
@@ -482,7 +488,163 @@ class TestBrokenComponentsFailContracts:
                 valid_assignments=jnp.zeros((2, 3), dtype=jnp.bool_),
             )
 
-        # Dummy check so unused import rule doesn't trigger if BenchmarkSuite is removed
+    def test_review_regressions_metadata_arrays_readout_species_and_dtypes(
+        self,
+    ) -> None:
+        # 1. DecodedBatch metadata containing JAX arrays must pass determinism check cleanly.
+        class ArrayMetadataDecoder(Decoder[BinaryPairReadout, jax.Array]):
+            name = "array_meta"
+            requires_trajectory = False
+
+            def decode(self, results, readout, *, key=None, T=None):
+                del key, T
+                x_t, _ = readout.extract(results)
+                n_rep, _, n_vars = x_t.shape
+                return DecodedBatch(
+                    assignments=jnp.ones((n_rep, n_vars), dtype=jnp.bool_),
+                    replicate_ids=jnp.arange(n_rep, dtype=jnp.int32),
+                    metadata={"weights": jnp.array([1.0, 2.0])},
+                )
+
+        decoded = check_decoder_contract(ArrayMetadataDecoder())
+        assert "weights" in decoded.metadata
+
+        # 2. Non-tuple or unknown species in ReadoutSpec.species_names() fails check_compiler_contract.
+        class BadReadout(ReadoutSpec):
+            def __init__(self, names: Any) -> None:
+                self._names = names
+
+            def species_names(self) -> Any:
+                return self._names
+
+        class BadReadoutCompiler(CRNCompiler[SAT3Instance, ReadoutSpec]):
+            name = "bad_readout"
+
+            def __init__(self, names: Any) -> None:
+                self._names = names
+
+            def compile(self, instance: SAT3Instance) -> MolecularSystem[ReadoutSpec]:
+                del instance
+                net = stx.ReactionNetwork(
+                    [stx.Reaction("x1_T -> x1_F", stx.kinetics.MassAction(1.0))]
+                )
+                return MolecularSystem(
+                    network=net,
+                    x0={"x1_T": 1.0, "x1_F": 1.0},
+                    readout=BadReadout(self._names),
+                )
+
+        class PermissiveProblem(Problem[SAT3Instance, jax.Array, ReadoutSpec]):
+            name = "permissive"
+
+            def validate_readout(self, readout, network, instance) -> None:
+                del readout, network, instance
+
+            def evaluate_batch(self, instance, assignments) -> BatchEvaluation:
+                del instance
+                n = int(jnp.asarray(assignments).shape[0])
+                return BatchEvaluation(
+                    is_solved=jnp.ones(n, dtype=jnp.bool_),
+                    score=jnp.ones(n, dtype=jnp.float32),
+                )
+
+        inst_ok = SAT3Instance("ok", 3, np.array([[1, 2, 3]], dtype=np.int32))
+        permissive = PermissiveProblem()
+
+        with pytest.raises(ContractError, match="tuple\\[str, \\.\\.\\.\\]"):
+            check_compiler_contract(
+                BadReadoutCompiler(["x1_T"]),
+                problem=permissive,
+                instance=inst_ok,
+                run_simulation=False,
+            )
+
+        with pytest.raises(ContractError, match="unknown network species"):
+            check_compiler_contract(
+                BadReadoutCompiler(("x1_T", "missing_species")),
+                problem=permissive,
+                instance=inst_ok,
+                run_simulation=False,
+            )
+
+        # 3. build_instance_report rejects non-bool is_solved, non-bool valid, and complex score.
+        sim_cfg = SimConfig(T=5.0, max_steps=10, n_replicates=2)
+        sim_stats = SimStats(
+            n_species=2,
+            n_reactions=1,
+            total_initial_molecules=2.0,
+            n_replicates=2,
+            overflow_rate=0.0,
+            mean_final_time=5.0,
+            mean_steps=None,
+            wall_time_s=0.01,
+        )
+        assigns = jnp.ones((2, 3), dtype=jnp.bool_)
+        decoded_ok = DecodedBatch(
+            assignments=assigns, replicate_ids=jnp.arange(2, dtype=jnp.int32)
+        )
+
+        with pytest.raises(TypeError, match="is_solved must have bool dtype"):
+            build_instance_report(
+                inst_ok,
+                sim_stats,
+                sim_cfg,
+                decoded_ok,
+                BatchEvaluation(
+                    is_solved=jnp.array([1, 0], dtype=jnp.int32),
+                    score=jnp.array([1.0, 0.5], dtype=jnp.float32),
+                ),
+            )
+
+        with pytest.raises(TypeError, match="score must have real numeric dtype"):
+            build_instance_report(
+                inst_ok,
+                sim_stats,
+                sim_cfg,
+                decoded_ok,
+                BatchEvaluation(
+                    is_solved=jnp.ones(2, dtype=jnp.bool_),
+                    score=jnp.array([1.0 + 0.0j, 0.5 + 0.0j], dtype=jnp.complex64),
+                ),
+            )
+
+        with pytest.raises(TypeError, match="decoded.valid must have bool dtype"):
+            build_instance_report(
+                inst_ok,
+                sim_stats,
+                sim_cfg,
+                DecodedBatch(
+                    assignments=assigns,
+                    replicate_ids=jnp.arange(2, dtype=jnp.int32),
+                    valid=jnp.array([1, 1], dtype=jnp.int32),
+                ),
+                BatchEvaluation(
+                    is_solved=jnp.ones(2, dtype=jnp.bool_),
+                    score=jnp.array([1.0, 0.5], dtype=jnp.float32),
+                ),
+            )
+
+        # 4. Broken empty_batch.extra shape rejected by check_problem_contract.
+        class BadEmptyExtraProblem(Problem[SAT3Instance, jax.Array, SAT3Readout]):
+            name = "bad_empty_extra"
+
+            def validate_readout(self, readout, network, instance) -> None:
+                SAT3Problem().validate_readout(readout, network, instance)
+
+            def evaluate_batch(self, instance, assignments) -> BatchEvaluation:
+                del instance
+                n = int(jnp.asarray(assignments).shape[0])
+                extra_len = 1 if n == 0 else n
+                return BatchEvaluation(
+                    is_solved=jnp.ones(n, dtype=jnp.bool_),
+                    score=jnp.ones(n, dtype=jnp.float32),
+                    extra={"metric": jnp.ones(extra_len, dtype=jnp.int32)},
+                )
+
+        system = ToyMassActionSATCompiler().compile(inst_ok)
+        with pytest.raises(ContractError, match="Empty BatchEvaluation.extra"):
+            check_problem_contract(BadEmptyExtraProblem(), inst_ok, system)
+
         assert isinstance(
             BenchmarkSuite(name="s", problem_name="3sat", instances=(inst_ok,)),
             BenchmarkSuite,

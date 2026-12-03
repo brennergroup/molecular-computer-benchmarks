@@ -61,8 +61,21 @@ def build_instance_report(
             f"Expected a BatchEvaluation instance, got {type(eval_batch).__name__}"
         )
 
-    is_solved = jnp.asarray(eval_batch.is_solved, dtype=jnp.bool_)
-    score = jnp.asarray(eval_batch.score, dtype=jnp.float32)
+    raw_solved = jnp.asarray(eval_batch.is_solved)
+    if raw_solved.dtype != jnp.bool_:
+        raise TypeError(
+            f"BatchEvaluation.is_solved must have bool dtype, got {raw_solved.dtype}"
+        )
+    raw_score = jnp.asarray(eval_batch.score)
+    if not jnp.issubdtype(raw_score.dtype, jnp.number) or jnp.issubdtype(
+        raw_score.dtype, jnp.complexfloating
+    ):
+        raise TypeError(
+            f"BatchEvaluation.score must have real numeric dtype, got {raw_score.dtype}"
+        )
+
+    is_solved = raw_solved
+    score = raw_score.astype(jnp.float32)
     if is_solved.ndim != 1 or score.shape != is_solved.shape:
         raise ValueError(
             "BatchEvaluation.is_solved and score must be 1D arrays with matching shape; "
@@ -93,7 +106,12 @@ def build_instance_report(
     if decoded.valid is None:
         valid = jnp.ones(n_assignments, dtype=jnp.bool_)
     else:
-        valid = jnp.asarray(decoded.valid, dtype=jnp.bool_)
+        raw_valid = jnp.asarray(decoded.valid)
+        if raw_valid.dtype != jnp.bool_:
+            raise TypeError(
+                f"decoded.valid must have bool dtype, got {raw_valid.dtype}"
+            )
+        valid = raw_valid
         if valid.shape != (n_assignments,):
             raise ValueError(
                 f"decoded.valid must have shape {(n_assignments,)}, got {valid.shape}"
