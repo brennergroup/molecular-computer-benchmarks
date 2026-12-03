@@ -58,7 +58,7 @@ mcb.save_report(report, "report.json")
 ### Equivalent CLI Command
 
 ```bash
-uv run mcb eval \
+uv run mcb eval 3sat \
   --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler \
   --n-vars 5 --alpha 3.0 --n-instances 5 --suite-seed 0 \
   --n-replicates 16 --T 30.0 --max-steps 500 --sim-seed 0 \
@@ -69,7 +69,7 @@ uv run mcb eval \
 To use the soft + sampling decoder from the CLI instead:
 
 ```bash
-uv run mcb eval \
+uv run mcb eval 3sat \
   --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler \
   --n-vars 5 --alpha 3.0 --n-instances 5 --suite-seed 0 \
   --n-replicates 16 --T 30.0 --max-steps 500 --sim-seed 0 \
@@ -80,8 +80,8 @@ uv run mcb eval \
 ### Other CLI Commands & Examples
 
 - `uv run mcb list-decoders` — list built-in hard and soft decoders.
-- `uv run mcb generate-suite --n-vars 5 --alpha 3.0 --n-instances 5 --output suite.json` — save a frozen random 3-SAT suite JSON (use with `--suite-file suite.json`).
-- `uv run mcb validate --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler` — validate built CRNs without simulating.
+- `uv run mcb generate-suite 3sat --n-vars 5 --alpha 3.0 --n-instances 5 --output suite.json` — save a frozen random suite JSON (use with `mcb eval suite --suite-file suite.json`).
+- `uv run mcb eval 3sat --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler --dry-run` — validate built CRNs without simulating.
 - See [`examples/README.md`](examples/README.md) and [`examples/run_quickstart.py`](examples/run_quickstart.py) for `MassAction`, custom `AbstractKinetics`, and custom decoder examples.
 
 ## Trained Networks & Direct Trajectory Access

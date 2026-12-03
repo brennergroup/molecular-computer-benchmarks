@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -26,75 +27,23 @@ from mcb.submissions.base import load_submission
 from mcb.types import BenchmarkReport, SimConfig, ValidationConfig
 from mcb.validation.checks import ValidationError, validate_system
 
-_PROBLEM_CHOICES = ["3sat", "3xorsat", "maxcut", "graph_coloring"]
-_PROBLEM_FACTORIES: dict[str, type[Problem[Any, Any, Any]]] = {
-    "3sat": SAT3Problem,
-    "3xorsat": XORSAT3Problem,
-    "maxcut": MaxCutProblem,
-    "graph_coloring": GraphColoringProblem,
-}
-_DEFAULT_DECODERS: dict[str, str] = {
-    "3sat": "final_majority",
-    "3xorsat": "final_majority",
-    "maxcut": "final_majority",
-    "graph_coloring": "final_argmax",
-}
+
+@dataclass(frozen=True)
+class _ProblemCLISpec:
+    name: str
+    help: str
+    problem_cls: type[Problem[Any, Any, Any]]
+    default_decoder: str
+    add_gen_args: Callable[[argparse.ArgumentParser], None]
+    generate_suite: Callable[[argparse.Namespace, str | None], BenchmarkSuite[Any]]
 
 
-def _add_suite_generation_args(
-    parser: argparse.ArgumentParser,
-    *,
-    problem_default: str | None = "3sat",
-) -> None:
-    problem_help = (
-        "Benchmark problem family (default: inferred from --suite-file, else 3sat)."
-        if problem_default is None
-        else f"Benchmark problem family (default: {problem_default})."
-    )
-    parser.add_argument(
-        "--problem",
-        default=problem_default,
-        choices=_PROBLEM_CHOICES,
-        help=problem_help,
-    )
+def _add_common_gen_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--n-vars",
         type=int,
         default=10,
         help="Number of variables per random instance (default: 10).",
-    )
-    parser.add_argument(
-        "--alpha",
-        type=float,
-        default=None,
-        help="Clause-to-variable ratio for 3-SAT (default: 4.26) or 3-XORSAT (default: 0.9).",
-    )
-    parser.add_argument(
-        "--edge-prob",
-        type=float,
-        default=0.5,
-        help="Edge probability for random Max-Cut or Graph Coloring (default: 0.5).",
-    )
-    parser.add_argument(
-        "--n-colors",
-        type=int,
-        default=3,
-        help="Number of colors for Graph Coloring (default: 3).",
-    )
-    parser.add_argument(
-        "--unplanted",
-        action="store_true",
-        help="Generate unplanted random 3-XORSAT or Graph Coloring instances.",
-    )
-    parser.add_argument(
-        "--weighted",
-        action="store_true",
-        help="Generate weighted random Max-Cut instances.",
-    )
-    parser.add_argument(
-        "--no-optimal",
-        action="store_true",
-        help="Skip brute-force optimal cut computation for Max-Cut.",
     )
     parser.add_argument(
         "--n-instances",
@@ -110,60 +59,331 @@ def _add_suite_generation_args(
     )
 
 
-def _add_problem_and_suite_args(parser: argparse.ArgumentParser) -> None:
+def _add_3sat_args(parser: argparse.ArgumentParser) -> None:
+    _add_common_gen_args(parser)
+    parser.add_argument(
+        "--alpha",
+        type=float,
+        default=4.26,
+        help="Clause-to-variable ratio (default: 4.26).",
+    )
+
+
+def _add_3xorsat_args(parser: argparse.ArgumentParser) -> None:
+    _add_common_gen_args(parser)
+    parser.add_argument(
+        "--alpha",
+        type=float,
+        default=0.9,
+        help="Clause-to-variable ratio (default: 0.9).",
+    )
+    parser.add_argument(
+        "--unplanted",
+        action="store_true",
+        help="Generate unplanted random 3-XORSAT instances.",
+    )
+
+
+def _add_maxcut_args(parser: argparse.ArgumentParser) -> None:
+    _add_common_gen_args(parser)
+    parser.add_argument(
+        "--edge-prob",
+        type=float,
+        default=0.5,
+        help="Edge probability for Erdős-Rényi graphs (default: 0.5).",
+    )
+    parser.add_argument(
+        "--weighted",
+        action="store_true",
+        help="Generate positive weighted random Max-Cut instances.",
+    )
+    parser.add_argument(
+        "--no-optimal",
+        action="store_true",
+        help="Skip brute-force optimal cut computation.",
+    )
+
+
+def _add_graph_coloring_args(parser: argparse.ArgumentParser) -> None:
+    _add_common_gen_args(parser)
+    parser.add_argument(
+        "--n-colors",
+        type=int,
+        default=3,
+        help="Number of colors k (default: 3).",
+    )
+    parser.add_argument(
+        "--edge-prob",
+        type=float,
+        default=0.5,
+        help="Edge probability for random graphs (default: 0.5).",
+    )
+    parser.add_argument(
+        "--unplanted",
+        action="store_true",
+        help="Generate unplanted random Graph Coloring instances.",
+    )
+
+
+def _gen_3sat(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[Any]:
+    return generate_random_3sat_suite(
+        n_vars=args.n_vars,
+        alpha=args.alpha,
+        n_instances=args.n_instances,
+        seed=args.suite_seed,
+        name=name,
+    )
+
+
+def _gen_3xorsat(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[Any]:
+    return generate_random_3xorsat_suite(
+        n_vars=args.n_vars,
+        alpha=args.alpha,
+        n_instances=args.n_instances,
+        seed=args.suite_seed,
+        planted=not args.unplanted,
+        name=name,
+    )
+
+
+def _gen_maxcut(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[Any]:
+    return generate_random_maxcut_suite(
+        n_vars=args.n_vars,
+        edge_prob=args.edge_prob,
+        n_instances=args.n_instances,
+        seed=args.suite_seed,
+        weighted=args.weighted,
+        compute_optimal=not args.no_optimal,
+        name=name,
+    )
+
+
+def _gen_graph_coloring(
+    args: argparse.Namespace, name: str | None
+) -> BenchmarkSuite[Any]:
+    return generate_random_graph_coloring_suite(
+        n_vars=args.n_vars,
+        n_colors=args.n_colors,
+        edge_prob=args.edge_prob,
+        n_instances=args.n_instances,
+        seed=args.suite_seed,
+        planted=not args.unplanted,
+        name=name,
+    )
+
+
+_PROBLEM_SPECS: dict[str, _ProblemCLISpec] = {
+    "3sat": _ProblemCLISpec(
+        name="3sat",
+        help="Uniform random 3-SAT.",
+        problem_cls=SAT3Problem,
+        default_decoder="final_majority",
+        add_gen_args=_add_3sat_args,
+        generate_suite=_gen_3sat,
+    ),
+    "3xorsat": _ProblemCLISpec(
+        name="3xorsat",
+        help="Random 3-XORSAT parity equations.",
+        problem_cls=XORSAT3Problem,
+        default_decoder="final_majority",
+        add_gen_args=_add_3xorsat_args,
+        generate_suite=_gen_3xorsat,
+    ),
+    "maxcut": _ProblemCLISpec(
+        name="maxcut",
+        help="Weighted or unweighted Graph Max-Cut.",
+        problem_cls=MaxCutProblem,
+        default_decoder="final_majority",
+        add_gen_args=_add_maxcut_args,
+        generate_suite=_gen_maxcut,
+    ),
+    "graph_coloring": _ProblemCLISpec(
+        name="graph_coloring",
+        help="Graph k-Coloring.",
+        problem_cls=GraphColoringProblem,
+        default_decoder="final_argmax",
+        add_gen_args=_add_graph_coloring_args,
+        generate_suite=_gen_graph_coloring,
+    ),
+}
+
+
+def _add_submission_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--submission",
         required=True,
         help="Submission spec in 'path/to/file.py:symbol' or 'module:symbol' format.",
     )
+
+
+def _add_suite_file_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--suite-file",
         type=Path,
-        default=None,
-        help="Path to a saved JSON benchmark suite. Overrides random generation flags.",
+        required=True,
+        help="Path to a saved JSON benchmark suite.",
     )
-    _add_suite_generation_args(parser, problem_default=None)
-
-
-def _add_validation_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
+        "--problem",
+        choices=list(_PROBLEM_SPECS),
+        default=None,
+        help="Optional expected problem family to verify against the suite file.",
+    )
+
+
+def _add_validation_args(
+    target: argparse.ArgumentParser | argparse._ArgumentGroup,
+) -> None:
+    target.add_argument(
         "--disallow-custom-kinetics",
         action="store_true",
         help="Reject reactions whose kinetics are not stochastix.kinetics.MassAction.",
     )
-    parser.add_argument(
+    target.add_argument(
         "--skip-propensity-check",
         action="store_true",
         help="Skip propensity sanity evaluation at x0 and x=0.",
     )
-    parser.add_argument(
+    target.add_argument(
         "--require-integer-x0",
         action="store_true",
         help="Require all initial species counts x0 to be integer-valued.",
     )
-    parser.add_argument(
+    target.add_argument(
         "--max-species",
         type=int,
         default=None,
         help="Optional upper bound on reaction network species count.",
     )
-    parser.add_argument(
+    target.add_argument(
         "--max-reactions",
         type=int,
         default=None,
         help="Optional upper bound on reaction network reaction count.",
     )
-    parser.add_argument(
+    target.add_argument(
         "--max-molecules",
         type=float,
         default=None,
         help="Optional upper bound on total initial molecule count sum(x0).",
     )
-    parser.add_argument(
+    target.add_argument(
         "--max-reaction-order",
         type=int,
         default=None,
         help="Optional upper bound on reaction reactant order.",
+    )
+
+
+def _add_eval_args(
+    parser: argparse.ArgumentParser,
+    *,
+    default_decoder_label: str,
+) -> None:
+    sim_group = parser.add_argument_group("Simulation")
+    sim_group.add_argument(
+        "--n-replicates",
+        type=int,
+        default=64,
+        help="Number of stochastic simulation replicates per instance (default: 64).",
+    )
+    sim_group.add_argument(
+        "--T",
+        type=float,
+        default=100.0,
+        help="Simulation time horizon (default: 100.0).",
+    )
+    sim_group.add_argument(
+        "--max-steps",
+        type=int,
+        default=100_000,
+        help="Maximum DirectMethod reaction steps per replicate (default: 100000).",
+    )
+    sim_group.add_argument(
+        "--sim-seed",
+        type=int,
+        default=0,
+        help="Base JAX PRNG seed for simulations (default: 0).",
+    )
+    sim_group.add_argument(
+        "--save-trajectory",
+        action="store_true",
+        help="Always save full simulation trajectories even for final-state decoders.",
+    )
+    sim_group.add_argument(
+        "--save-propensities",
+        action="store_true",
+        help="Save reaction propensities in simulation results.",
+    )
+    sim_group.add_argument(
+        "--replicate-batch-size",
+        type=int,
+        default=None,
+        help="Optional chunk size for batched vmap simulation replicates.",
+    )
+
+    dec_group = parser.add_argument_group("Decoding")
+    dec_group.add_argument(
+        "--decoder",
+        default=None,
+        help=(
+            "Built-in decoder name or 'path/to/file.py:symbol' "
+            f"(default: {default_decoder_label})."
+        ),
+    )
+    dec_group.add_argument(
+        "--discretizer",
+        choices=["threshold", "sample", "argmax", "categorical"],
+        default=None,
+        help="Discretizer to compose with a soft decoder (default: None).",
+    )
+    dec_group.add_argument(
+        "--threshold",
+        type=float,
+        default=0.5,
+        help="Threshold used by ThresholdDiscretizer (default: 0.5).",
+    )
+    dec_group.add_argument(
+        "--tie-policy",
+        choices=["false", "true", "first", "random", "invalid"],
+        default=None,
+        help=(
+            "Tie-breaking policy for hard decoders/thresholding "
+            "(default: decoder-specific)."
+        ),
+    )
+    dec_group.add_argument(
+        "--n-decode-samples",
+        type=int,
+        default=1,
+        help="Samples per replicate for stochastic discretizers (default: 1).",
+    )
+    dec_group.add_argument(
+        "--decode-seed",
+        type=int,
+        default=0,
+        help="Base JAX PRNG seed for decoding (default: 0).",
+    )
+
+    val_group = parser.add_argument_group("Validation")
+    val_group.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Build and validate systems, decoder, and configs without simulating.",
+    )
+    _add_validation_args(val_group)
+
+    out_group = parser.add_argument_group("Output")
+    out_group.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional output path for saving the JSON BenchmarkReport.",
+    )
+    out_group.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress summary output to stdout.",
     )
 
 
@@ -179,76 +399,25 @@ def _build_validation_config(args: argparse.Namespace) -> ValidationConfig:
     )
 
 
-def _generate_suite_from_args(
-    args: argparse.Namespace,
-    *,
-    problem_name: str,
-    name: str | None = None,
-) -> BenchmarkSuite[Any]:
-    if problem_name == "3sat":
-        alpha = 4.26 if args.alpha is None else args.alpha
-        return generate_random_3sat_suite(
-            n_vars=args.n_vars,
-            alpha=alpha,
-            n_instances=args.n_instances,
-            seed=args.suite_seed,
-            name=name,
-        )
-    if problem_name == "3xorsat":
-        alpha = 0.9 if args.alpha is None else args.alpha
-        return generate_random_3xorsat_suite(
-            n_vars=args.n_vars,
-            alpha=alpha,
-            n_instances=args.n_instances,
-            seed=args.suite_seed,
-            planted=not args.unplanted,
-            name=name,
-        )
-    if problem_name == "maxcut":
-        return generate_random_maxcut_suite(
-            n_vars=args.n_vars,
-            edge_prob=args.edge_prob,
-            n_instances=args.n_instances,
-            seed=args.suite_seed,
-            weighted=args.weighted,
-            compute_optimal=not args.no_optimal,
-            name=name,
-        )
-    if problem_name == "graph_coloring":
-        return generate_random_graph_coloring_suite(
-            n_vars=args.n_vars,
-            n_colors=args.n_colors,
-            edge_prob=args.edge_prob,
-            n_instances=args.n_instances,
-            seed=args.suite_seed,
-            planted=not args.unplanted,
-            name=name,
-        )
-    raise ValueError(f"Unsupported problem {problem_name!r}")
-
-
 def _resolve_problem_and_suite(
     args: argparse.Namespace,
-) -> tuple[Problem[Any, Any, Any], BenchmarkSuite[Any]]:
-    if args.suite_file is not None:
+) -> tuple[Problem[Any, Any, Any], BenchmarkSuite[Any], _ProblemCLISpec]:
+    spec: _ProblemCLISpec | None = args.problem_spec
+    if spec is None:
         suite = load_suite(args.suite_file)
         problem_name = suite.problem_name if args.problem is None else args.problem
-        factory = _PROBLEM_FACTORIES.get(problem_name)
-        if factory is None:
+        resolved_spec = _PROBLEM_SPECS.get(problem_name)
+        if resolved_spec is None:
             raise ValueError(f"Unsupported problem {problem_name!r}")
-        problem: Problem[Any, Any, Any] = factory()
+        problem: Problem[Any, Any, Any] = resolved_spec.problem_cls()
         if suite.problem_name != problem.name:
             raise ValueError(
                 f"Suite problem_name {suite.problem_name!r} does not match "
                 f"selected problem {problem.name!r}"
             )
-        return problem, suite
+        return problem, suite, resolved_spec
 
-    problem_name = "3sat" if args.problem is None else args.problem
-    factory = _PROBLEM_FACTORIES.get(problem_name)
-    if factory is None:
-        raise ValueError(f"Unsupported problem {problem_name!r}")
-    return factory(), _generate_suite_from_args(args, problem_name=problem_name)
+    return spec.problem_cls(), spec.generate_suite(args, None), spec
 
 
 def _fmt_metric(value: float | None, fmt: str = ".4f") -> str:
@@ -280,12 +449,51 @@ def _print_eval_summary(
         print(f"Saved report:        {saved_path}")
 
 
+def _run_dry_run(
+    submission: Any,
+    problem: Problem[Any, Any, Any],
+    suite: BenchmarkSuite[Any],
+    validation_config: ValidationConfig,
+    *,
+    quiet: bool,
+) -> int:
+    rows: list[tuple[str, int, int, float, int]] = []
+    for instance in suite.instances:
+        system = submission.build(instance)
+        x0_arr = validate_system(system, problem, instance, validation_config)
+        reactant_orders = np.asarray(system.network.reactant_matrix).sum(axis=0)
+        rows.append(
+            (
+                instance.instance_id,
+                system.network.n_species,
+                system.network.n_reactions,
+                float(jnp.sum(x0_arr)),
+                int(np.max(reactant_orders)),
+            )
+        )
+
+    if not quiet:
+        print(
+            f"Validated {len(rows)} instance(s) for submission "
+            f"{submission.name!r} on suite {suite.name!r}:"
+        )
+        header = (
+            f"{'instance_id':<16} {'n_species':>10} {'n_reactions':>12} "
+            f"{'total_x0':>12} {'max_order':>10}"
+        )
+        print(header)
+        print("-" * len(header))
+        for inst_id, n_sp, n_rxn, total_x0, max_order in rows:
+            print(
+                f"{inst_id:<16} {n_sp:>10d} {n_rxn:>12d} {total_x0:>12.2f} {max_order:>10d}"
+            )
+    return 0
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
-    problem, suite = _resolve_problem_and_suite(args)
+    problem, suite, spec = _resolve_problem_and_suite(args)
     submission = load_submission(args.submission)
-    decoder_spec = (
-        args.decoder if args.decoder is not None else _DEFAULT_DECODERS[problem.name]
-    )
+    decoder_spec = args.decoder if args.decoder is not None else spec.default_decoder
     decoder = resolve_decoder(
         decoder_spec,
         args.discretizer,
@@ -304,6 +512,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     )
     validation_config = _build_validation_config(args)
 
+    if args.dry_run:
+        return _run_dry_run(
+            submission,
+            problem,
+            suite,
+            validation_config,
+            quiet=args.quiet,
+        )
+
     report = evaluate_submission(
         submission=submission,
         problem=problem,
@@ -320,43 +537,6 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
     if not args.quiet:
         _print_eval_summary(report, saved_path)
-    return 0
-
-
-def _cmd_validate(args: argparse.Namespace) -> int:
-    problem, suite = _resolve_problem_and_suite(args)
-    submission = load_submission(args.submission)
-    validation_config = _build_validation_config(args)
-
-    rows: list[tuple[str, int, int, float, int]] = []
-    for instance in suite.instances:
-        system = submission.build(instance)
-        x0_arr = validate_system(system, problem, instance, validation_config)
-        reactant_orders = np.asarray(system.network.reactant_matrix).sum(axis=0)
-        rows.append(
-            (
-                instance.instance_id,
-                system.network.n_species,
-                system.network.n_reactions,
-                float(jnp.sum(x0_arr)),
-                int(np.max(reactant_orders)),
-            )
-        )
-
-    print(
-        f"Validated {len(rows)} instance(s) for submission "
-        f"{submission.name!r} on suite {suite.name!r}:"
-    )
-    header = (
-        f"{'instance_id':<16} {'n_species':>10} {'n_reactions':>12} "
-        f"{'total_x0':>12} {'max_order':>10}"
-    )
-    print(header)
-    print("-" * len(header))
-    for inst_id, n_sp, n_rxn, total_x0, max_order in rows:
-        print(
-            f"{inst_id:<16} {n_sp:>10d} {n_rxn:>12d} {total_x0:>12.2f} {max_order:>10d}"
-        )
     return 0
 
 
@@ -380,7 +560,8 @@ def _cmd_list_decoders(_args: argparse.Namespace) -> int:
 
 
 def _cmd_generate_suite(args: argparse.Namespace) -> int:
-    suite = _generate_suite_from_args(args, problem_name=args.problem, name=args.name)
+    spec: _ProblemCLISpec = args.problem_spec
+    suite = spec.generate_suite(args, args.name)
     out_path = save_suite(suite, args.output)
     print(
         f"Generated suite {suite.name!r} ({len(suite.instances)} instances) "
@@ -397,115 +578,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # mcb eval
+    # mcb eval <target>
     eval_parser = subparsers.add_parser(
         "eval",
         help="Build, validate, simulate, decode, and evaluate a CRN submission.",
     )
-    _add_problem_and_suite_args(eval_parser)
-    eval_parser.add_argument(
-        "--n-replicates",
-        type=int,
-        default=64,
-        help="Number of stochastic simulation replicates per instance (default: 64).",
+    eval_targets = eval_parser.add_subparsers(dest="target", required=True)
+    eval_suite_parser = eval_targets.add_parser(
+        "suite",
+        help="Evaluate a submission on a saved JSON benchmark suite.",
     )
-    eval_parser.add_argument(
-        "--T",
-        type=float,
-        default=100.0,
-        help="Simulation time horizon (default: 100.0).",
+    _add_submission_arg(eval_suite_parser)
+    _add_suite_file_args(eval_suite_parser)
+    _add_eval_args(
+        eval_suite_parser, default_decoder_label="inferred from suite problem"
     )
-    eval_parser.add_argument(
-        "--max-steps",
-        type=int,
-        default=100_000,
-        help="Maximum DirectMethod reaction steps per replicate (default: 100000).",
-    )
-    eval_parser.add_argument(
-        "--sim-seed",
-        type=int,
-        default=0,
-        help="Base JAX PRNG seed for simulations (default: 0).",
-    )
-    eval_parser.add_argument(
-        "--save-trajectory",
-        action="store_true",
-        help="Always save full simulation trajectories even for final-state decoders.",
-    )
-    eval_parser.add_argument(
-        "--save-propensities",
-        action="store_true",
-        help="Save reaction propensities in simulation results.",
-    )
-    eval_parser.add_argument(
-        "--replicate-batch-size",
-        type=int,
-        default=None,
-        help="Optional chunk size for batched vmap simulation replicates.",
-    )
-    eval_parser.add_argument(
-        "--decoder",
-        default=None,
-        help=(
-            "Built-in decoder name or 'path/to/file.py:symbol' "
-            "(default: final_argmax for graph_coloring, final_majority otherwise)."
-        ),
-    )
-    eval_parser.add_argument(
-        "--discretizer",
-        choices=["threshold", "sample", "argmax", "categorical"],
-        default=None,
-        help="Discretizer to compose with a soft decoder (default: None).",
-    )
-    eval_parser.add_argument(
-        "--threshold",
-        type=float,
-        default=0.5,
-        help="Threshold used by ThresholdDiscretizer (default: 0.5).",
-    )
-    eval_parser.add_argument(
-        "--tie-policy",
-        choices=["false", "true", "first", "random", "invalid"],
-        default=None,
-        help=(
-            "Tie-breaking policy for hard decoders/thresholding "
-            "(default: decoder-specific)."
-        ),
-    )
-    eval_parser.add_argument(
-        "--n-decode-samples",
-        type=int,
-        default=1,
-        help="Samples per replicate for stochastic discretizers (default: 1).",
-    )
-    eval_parser.add_argument(
-        "--decode-seed",
-        type=int,
-        default=0,
-        help="Base JAX PRNG seed for decoding (default: 0).",
-    )
-    _add_validation_args(eval_parser)
-    eval_parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Optional output path for saving the JSON BenchmarkReport.",
-    )
-    eval_parser.add_argument(
-        "--quiet",
-        action="store_true",
-        help="Suppress summary output to stdout.",
-    )
-    eval_parser.set_defaults(handler=_cmd_eval)
+    eval_suite_parser.set_defaults(handler=_cmd_eval, problem_spec=None)
 
-    # mcb validate
-    validate_parser = subparsers.add_parser(
-        "validate",
-        help="Build and validate a submission across a suite without simulating.",
-    )
-    _add_problem_and_suite_args(validate_parser)
-    _add_validation_args(validate_parser)
-    validate_parser.set_defaults(handler=_cmd_validate)
+    for spec in _PROBLEM_SPECS.values():
+        sub = eval_targets.add_parser(spec.name, help=spec.help)
+        _add_submission_arg(sub)
+        spec.add_gen_args(sub)
+        _add_eval_args(sub, default_decoder_label=spec.default_decoder)
+        sub.set_defaults(handler=_cmd_eval, problem_spec=spec)
 
     # mcb list-decoders
     list_parser = subparsers.add_parser(
@@ -514,25 +609,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     list_parser.set_defaults(handler=_cmd_list_decoders)
 
-    # mcb generate-suite
+    # mcb generate-suite <problem>
     gen_parser = subparsers.add_parser(
         "generate-suite",
         help="Generate and save a deterministic random benchmark suite JSON.",
     )
-    _add_suite_generation_args(gen_parser)
-    gen_parser.add_argument(
-        "--name",
-        type=str,
-        default=None,
-        help="Optional custom suite name.",
-    )
-    gen_parser.add_argument(
-        "--output",
-        type=Path,
-        required=True,
-        help="Output JSON file path for the generated suite.",
-    )
-    gen_parser.set_defaults(handler=_cmd_generate_suite)
+    gen_targets = gen_parser.add_subparsers(dest="problem", required=True)
+    for spec in _PROBLEM_SPECS.values():
+        sub = gen_targets.add_parser(spec.name, help=spec.help)
+        spec.add_gen_args(sub)
+        sub.add_argument(
+            "--name",
+            type=str,
+            default=None,
+            help="Optional custom suite name.",
+        )
+        sub.add_argument(
+            "--output",
+            type=Path,
+            required=True,
+            help="Output JSON file path for the generated suite.",
+        )
+        sub.set_defaults(handler=_cmd_generate_suite, problem_spec=spec)
 
     return parser
 

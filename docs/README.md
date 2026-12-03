@@ -21,5 +21,5 @@
 | `mcb/evaluation/` | `evaluate_submission`, `evaluate_results`, `build_instance_report`, `build_benchmark_report` |
 | `mcb/io/` | JSON serialization for suites and reports (`allow_nan=False`) |
 | `mcb/testing/` | Public contract checks (`check_*_contract`) and `ContractError` |
-| `mcb/cli.py` | `mcb` CLI (`eval`, `validate`, `generate-suite`, `list-decoders`) |
+| `mcb/cli.py` | `mcb` CLI (`eval`, `generate-suite`, `list-decoders`) |
 | `examples/` | Runnable CRN compilers, custom `AbstractKinetics`, custom decoders, quickstart script |

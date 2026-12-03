@@ -29,13 +29,15 @@ class TestCLIIntegration:
                 "uv",
                 "run",
                 "mcb",
-                "validate",
+                "eval",
+                "3sat",
                 "--submission",
                 "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
                 "--n-vars",
                 "3",
                 "--n-instances",
                 "1",
+                "--dry-run",
             ],
             cwd=REPO_ROOT,
             capture_output=True,
@@ -62,6 +64,7 @@ class TestCLIIntegration:
         rc, _, err = _run_mcb(
             capsys,
             "generate-suite",
+            "3sat",
             "--n-vars",
             "4",
             "--alpha",
@@ -84,36 +87,47 @@ class TestCLIIntegration:
         assert len(suite.instances) == 3
         assert all(inst.n_vars == 4 and inst.n_clauses == 8 for inst in suite.instances)
 
-    def test_validate_pass_and_fail(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_dry_run_pass_and_fail(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        out_path = tmp_path / "should_not_exist.json"
         rc_ok, out_ok, err_ok = _run_mcb(
             capsys,
-            "validate",
+            "eval",
+            "3sat",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
             "--n-vars",
             "3",
             "--n-instances",
             "2",
+            "--dry-run",
+            "--output",
+            str(out_path),
         )
         assert rc_ok == 0, err_ok
         assert "Validated 2 instance(s)" in out_ok
+        assert not out_path.exists()
 
         rc_bad, _, err_bad = _run_mcb(
             capsys,
-            "validate",
+            "eval",
+            "3sat",
             "--submission",
             "tests/fixtures_submissions.py:InvalidNegativeX0SATCompiler",
             "--n-vars",
             "3",
             "--n-instances",
             "1",
+            "--dry-run",
         )
         assert rc_bad != 0
         assert "Error:" in err_bad
 
         rc_cap, _, err_cap = _run_mcb(
             capsys,
-            "validate",
+            "eval",
+            "3sat",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
             "--n-vars",
@@ -122,9 +136,30 @@ class TestCLIIntegration:
             "1",
             "--max-species",
             "2",
+            "--dry-run",
         )
         assert rc_cap != 0
         assert "max_species" in err_cap
+
+        # --dry-run also validates decoder + discretizer compatibility
+        rc_dec, _, err_dec = _run_mcb(
+            capsys,
+            "eval",
+            "3sat",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
+            "--n-vars",
+            "3",
+            "--n-instances",
+            "1",
+            "--decoder",
+            "final_majority",
+            "--discretizer",
+            "threshold",
+            "--dry-run",
+        )
+        assert rc_dec != 0
+        assert "Cannot combine a discretizer" in err_dec
 
     def test_eval_mass_action_hard_and_soft_sampler_with_suite_file(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path
@@ -133,6 +168,7 @@ class TestCLIIntegration:
         rc_gen, _, err_gen = _run_mcb(
             capsys,
             "generate-suite",
+            "3sat",
             "--n-vars",
             "3",
             "--alpha",
@@ -151,6 +187,7 @@ class TestCLIIntegration:
         rc_hard, out_hard, err_hard = _run_mcb(
             capsys,
             "eval",
+            "suite",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
             "--suite-file",
@@ -186,6 +223,7 @@ class TestCLIIntegration:
         rc_soft, _, err_soft = _run_mcb(
             capsys,
             "eval",
+            "suite",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
             "--suite-file",
@@ -221,6 +259,7 @@ class TestCLIIntegration:
         rc, out, err = _run_mcb(
             capsys,
             "eval",
+            "3sat",
             "--submission",
             "tests/fixtures_submissions.py:ToyCustomKineticsSATCompiler",
             "--n-vars",
@@ -274,6 +313,7 @@ class TestCLIIntegration:
         rc_err, _, err_msg = _run_mcb(
             capsys,
             "eval",
+            "3sat",
             "--submission",
             "tests/fixtures_submissions.py:ToyCustomKineticsSATCompiler",
             "--n-vars",
@@ -291,12 +331,11 @@ class TestCLIIntegration:
     def test_cli_xorsat3_maxcut_and_graph_coloring_workflows(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
-        # 1. 3-XORSAT: generate-suite -> validate -> eval
+        # 1. 3-XORSAT: generate-suite -> validate suite -> eval suite + inline eval
         xor_suite_path = tmp_path / "xor_suite.json"
         rc, _, err = _run_mcb(
             capsys,
             "generate-suite",
-            "--problem",
             "3xorsat",
             "--n-vars",
             "4",
@@ -316,13 +355,15 @@ class TestCLIIntegration:
 
         rc, out, err = _run_mcb(
             capsys,
-            "validate",
+            "eval",
+            "suite",
             "--problem",
             "3xorsat",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
             "--suite-file",
             str(xor_suite_path),
+            "--dry-run",
         )
         assert rc == 0, err
         assert "Validated 2 instance(s)" in out
@@ -331,12 +372,15 @@ class TestCLIIntegration:
         rc, _, err = _run_mcb(
             capsys,
             "eval",
-            "--problem",
             "3xorsat",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
-            "--suite-file",
-            str(xor_suite_path),
+            "--n-vars",
+            "4",
+            "--alpha",
+            "1.0",
+            "--n-instances",
+            "2",
             "--n-replicates",
             "3",
             "--T",
@@ -350,12 +394,11 @@ class TestCLIIntegration:
         assert rc == 0, err
         assert load_report_dict(xor_rep_path)["problem_name"] == "3xorsat"
 
-        # 2. Weighted Max-Cut: generate-suite -> validate -> eval
+        # 2. Weighted Max-Cut: generate-suite -> inline eval
         mc_suite_path = tmp_path / "mc_suite.json"
         rc, _, err = _run_mcb(
             capsys,
             "generate-suite",
-            "--problem",
             "maxcut",
             "--n-vars",
             "4",
@@ -378,12 +421,16 @@ class TestCLIIntegration:
         rc, _, err = _run_mcb(
             capsys,
             "eval",
-            "--problem",
             "maxcut",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
-            "--suite-file",
-            str(mc_suite_path),
+            "--n-vars",
+            "4",
+            "--edge-prob",
+            "0.6",
+            "--weighted",
+            "--n-instances",
+            "2",
             "--n-replicates",
             "3",
             "--T",
@@ -397,12 +444,11 @@ class TestCLIIntegration:
         assert rc == 0, err
         assert load_report_dict(mc_rep_path)["problem_name"] == "maxcut"
 
-        # 3. Graph k-Coloring: generate-suite -> validate -> eval (hard + soft categorical)
+        # 3. Graph k-Coloring: generate-suite -> validate -> eval (hard + soft + suite)
         gc_suite_path = tmp_path / "gc_suite.json"
         rc, _, err = _run_mcb(
             capsys,
             "generate-suite",
-            "--problem",
             "graph_coloring",
             "--n-vars",
             "4",
@@ -423,13 +469,17 @@ class TestCLIIntegration:
 
         rc, out, err = _run_mcb(
             capsys,
-            "validate",
-            "--problem",
+            "eval",
             "graph_coloring",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
-            "--suite-file",
-            str(gc_suite_path),
+            "--n-vars",
+            "4",
+            "--n-colors",
+            "3",
+            "--n-instances",
+            "2",
+            "--dry-run",
         )
         assert rc == 0, err
         assert "Validated 2 instance(s)" in out
@@ -438,6 +488,7 @@ class TestCLIIntegration:
         rc, _, err = _run_mcb(
             capsys,
             "eval",
+            "suite",
             "--problem",
             "graph_coloring",
             "--submission",
@@ -465,12 +516,15 @@ class TestCLIIntegration:
         rc, _, err = _run_mcb(
             capsys,
             "eval",
-            "--problem",
             "graph_coloring",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
-            "--suite-file",
-            str(gc_suite_path),
+            "--n-vars",
+            "4",
+            "--n-colors",
+            "3",
+            "--n-instances",
+            "2",
             "--decoder",
             "final_categorical_ratio",
             "--discretizer",
@@ -492,11 +546,12 @@ class TestCLIIntegration:
         assert gc_soft_dict["decoder_name"] == "final_categorical_ratio+categorical"
         assert all(r["n_assignments"] == 6 for r in gc_soft_dict["instance_reports"])
 
-        # Infer --problem and default --decoder from --suite-file when omitted
+        # Infer problem and default decoder from eval suite --suite-file
         gc_inferred_rep = tmp_path / "gc_inferred_report.json"
         rc, _, err = _run_mcb(
             capsys,
             "eval",
+            "suite",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
             "--suite-file",
@@ -520,8 +575,7 @@ class TestCLIIntegration:
         rc, _, err = _run_mcb(
             capsys,
             "eval",
-            "--problem",
-            "graph_coloring",
+            "suite",
             "--submission",
             "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
             "--suite-file",
@@ -544,6 +598,7 @@ class TestCLIIntegration:
         rc_mismatch, _, err_mismatch = _run_mcb(
             capsys,
             "eval",
+            "suite",
             "--problem",
             "3sat",
             "--submission",
@@ -553,3 +608,43 @@ class TestCLIIntegration:
         )
         assert rc_mismatch != 0
         assert "does not match" in err_mismatch
+
+    @pytest.mark.parametrize(
+        "bad_argv",
+        [
+            ["validate", "3sat", "--submission", "x:y"],
+            ["generate-suite", "3sat", "--weighted", "--output", "out.json"],
+            [
+                "eval",
+                "maxcut",
+                "--submission",
+                "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
+                "--alpha",
+                "2.0",
+            ],
+            [
+                "eval",
+                "suite",
+                "--submission",
+                "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
+                "--suite-file",
+                "s.json",
+                "--alpha",
+                "3.0",
+            ],
+            [
+                "generate-suite",
+                "3xorsat",
+                "--n-colors",
+                "3",
+                "--output",
+                "out.json",
+            ],
+        ],
+    )
+    def test_inapplicable_problem_flags_rejected_by_parser(
+        self, capsys: pytest.CaptureFixture[str], bad_argv: list[str]
+    ) -> None:
+        with pytest.raises(SystemExit) as exc_info:
+            _run_mcb(capsys, *bad_argv)
+        assert exc_info.value.code == 2

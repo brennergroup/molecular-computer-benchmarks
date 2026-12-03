@@ -24,9 +24,8 @@ reports = mcb.evaluate_submission(
 ```
 
 Equivalent CLI subcommands:
-- `uv run mcb eval --submission path.py:Symbol ...` — run full benchmark and optionally save JSON (`--output`).
-- `uv run mcb validate --submission path.py:Symbol ...` — build and validate systems without simulating.
-- `uv run mcb generate-suite ...` — freeze a random 3-SAT suite to JSON (`--suite-file` to reuse).
+- `uv run mcb eval <problem|suite> --submission path.py:Symbol ...` — run full benchmark (inline problem generation or `suite --suite-file ...`) and optionally save JSON (`--output`); pass `--dry-run` to build and validate without simulating.
+- `uv run mcb generate-suite <problem> ...` — freeze a random suite to JSON (`eval suite --suite-file` to reuse).
 - `uv run mcb list-decoders` — list registered built-in hard and soft decoders.
 
 ## 2. Evaluating Trained or Fixed Networks

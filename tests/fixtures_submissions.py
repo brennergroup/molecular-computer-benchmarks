@@ -190,7 +190,7 @@ class DeadNetworkSATCompiler(Submission[SAT3Instance, SAT3Readout]):
 
 
 class InvalidNegativeX0SATCompiler(Submission[SAT3Instance, SAT3Readout]):
-    """Invalid submission producing negative initial counts for ``mcb validate`` failure tests."""
+    """Invalid submission producing negative initial counts for ``mcb eval --dry-run`` failure tests."""
 
     name: str = "invalid_negative_x0"
 
