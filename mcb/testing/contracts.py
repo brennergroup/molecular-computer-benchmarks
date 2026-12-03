@@ -17,12 +17,15 @@ from mcb.decoding.discretizers import ArgmaxDiscretizer, ThresholdDiscretizer
 from mcb.evaluation.metrics import build_instance_report
 from mcb.io.serialization import to_jsonable
 from mcb.problems.base import Problem, ProblemInstance, ReadoutSpec
+from mcb.problems.graph_coloring import GraphColoringInstance
+from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import (
     SAT3Instance,
     SAT3Problem,
     SAT3Readout,
     generate_random_3sat_instance,
 )
+from mcb.problems.xorsat3 import XORSAT3Instance
 from mcb.simulation.runner import simulate_system
 from mcb.submissions.base import Submission
 from mcb.types import (
@@ -691,11 +694,13 @@ def check_problem_contract(
     _check_readout_species(system.readout, system.network)
 
     if valid_assignments is None:
-        if isinstance(instance, SAT3Instance):
+        if isinstance(instance, (SAT3Instance, XORSAT3Instance, MaxCutInstance)):
             assigns = jnp.zeros((3, instance.n_vars), dtype=jnp.bool_)
+        elif isinstance(instance, GraphColoringInstance):
+            assigns = jnp.zeros((3, instance.n_vars), dtype=jnp.int32)
         else:
             raise ValueError(
-                "valid_assignments must be provided for non-SAT3 problem instances"
+                "valid_assignments must be provided for custom problem instances"
             )
     else:
         assigns = valid_assignments

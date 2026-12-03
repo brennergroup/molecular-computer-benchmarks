@@ -23,10 +23,13 @@ from mcb.decoding import (
     CategoricalSampler,
     Decoder,
     Discretizer,
+    FinalArgmaxDecoder,
+    FinalCategoricalRatioSoftDecoder,
     FinalMajorityDecoder,
     FinalRatioSoftDecoder,
     SoftDecoder,
     SoftToHardDecoder,
+    TailMeanCategoricalRatioSoftDecoder,
     TailMeanRatioSoftDecoder,
     ThresholdDiscretizer,
     resolve_decoder,
@@ -34,14 +37,22 @@ from mcb.decoding import (
 from mcb.evaluation import build_instance_report, evaluate_submission
 from mcb.problems import (
     BenchmarkSuite,
+    GraphColoringInstance,
+    GraphColoringProblem,
+    MaxCutInstance,
+    MaxCutProblem,
+    OneHotReadout,
     Problem,
     ProblemInstance,
     ReadoutSpec,
     SAT3Instance,
     SAT3Problem,
     SAT3Readout,
+    XORSAT3Instance,
+    XORSAT3Problem,
     generate_random_3sat_suite,
 )
+from mcb.simulation.runner import simulate_system
 from mcb.submissions import (
     FunctionSubmission,
     NetworkSubmission,
@@ -67,6 +78,8 @@ from mcb.types import (
 from mcb.validation import ValidationError, validate_system
 from tests.fixtures_submissions import (
     InvalidNegativeX0SATCompiler,
+    ToyMassActionColoringCompiler,
+    ToyMassActionDualRailCompiler,
     ToyMassActionSATCompiler,
 )
 
@@ -415,6 +428,84 @@ class TestBuiltinsAndExamplesPassContracts:
         )
         system = ToyMassActionSATCompiler().build(inst)
         check_problem_contract(problem, inst, system)
+
+    def test_new_problems_and_categorical_decoders_pass_contracts(self) -> None:
+        dual_rail_compiler = ToyMassActionDualRailCompiler()
+
+        xor_inst = XORSAT3Instance(
+            "contract_xor",
+            4,
+            np.array([[0, 1, 2], [1, 2, 3]], dtype=np.int32),
+            np.array([1, 0], dtype=np.int32),
+        )
+        check_problem_contract(
+            XORSAT3Problem(), xor_inst, dual_rail_compiler.build(xor_inst)
+        )
+
+        mc_inst = MaxCutInstance(
+            "contract_mc",
+            3,
+            np.array([[0, 1], [1, 2], [0, 2]], dtype=np.int32),
+            optimal_cut=2.0,
+        )
+        check_problem_contract(
+            MaxCutProblem(), mc_inst, dual_rail_compiler.build(mc_inst)
+        )
+
+        gc_problem = GraphColoringProblem()
+        gc_inst = GraphColoringInstance(
+            "contract_gc",
+            3,
+            3,
+            np.array([[0, 1], [1, 2]], dtype=np.int32),
+        )
+        gc_system = ToyMassActionColoringCompiler().build(gc_inst)
+        check_problem_contract(gc_problem, gc_inst, gc_system)
+        assert isinstance(gc_system.readout, OneHotReadout)
+
+        x0_arr = validate_system(gc_system, gc_problem, gc_inst)
+        res_traj, _ = simulate_system(
+            gc_system.network,
+            x0_arr,
+            SimConfig(T=1.0, max_steps=50, n_replicates=4, sim_seed=0),
+            requires_trajectory=True,
+            key=jax.random.PRNGKey(0),
+        )
+        for cat_dec in (
+            FinalArgmaxDecoder(),
+            FinalArgmaxDecoder(tie_policy="random"),
+            FinalArgmaxDecoder(tie_policy="invalid"),
+        ):
+            check_decoder_contract(
+                cat_dec,
+                readout=gc_system.readout,
+                results=res_traj,
+                T=1.0,
+                problem=gc_problem,
+                instance=gc_inst,
+            )
+        for cat_soft in (
+            FinalCategoricalRatioSoftDecoder(),
+            TailMeanCategoricalRatioSoftDecoder(n_grid=5),
+        ):
+            check_soft_decoder_contract(
+                cat_soft,
+                readout=gc_system.readout,
+                results=res_traj,
+                T=1.0,
+                discretizer=ArgmaxDiscretizer(),
+                problem=gc_problem,
+                instance=gc_inst,
+            )
+        check_soft_decoder_contract(
+            FinalCategoricalRatioSoftDecoder(),
+            readout=gc_system.readout,
+            results=res_traj,
+            T=1.0,
+            discretizer=CategoricalSampler(n_samples=2),
+            problem=gc_problem,
+            instance=gc_inst,
+        )
 
 
 class TestBrokenComponentsFailContracts:

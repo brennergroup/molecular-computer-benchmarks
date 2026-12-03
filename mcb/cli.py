@@ -13,12 +13,86 @@ import numpy as np
 
 from mcb.decoding.registry import list_decoders, resolve_decoder
 from mcb.evaluation.benchmark import evaluate_submission
-from mcb.io.serialization import load_sat3_suite, save_report, save_sat3_suite
+from mcb.io.serialization import load_suite, save_report, save_suite
 from mcb.problems.base import BenchmarkSuite, Problem
+from mcb.problems.graph_coloring import (
+    GraphColoringProblem,
+    generate_random_graph_coloring_suite,
+)
+from mcb.problems.maxcut import MaxCutProblem, generate_random_maxcut_suite
 from mcb.problems.sat3 import SAT3Problem, generate_random_3sat_suite
+from mcb.problems.xorsat3 import XORSAT3Problem, generate_random_3xorsat_suite
 from mcb.submissions.base import load_submission
 from mcb.types import BenchmarkReport, SimConfig, ValidationConfig
 from mcb.validation.checks import ValidationError, validate_system
+
+_PROBLEM_CHOICES = ["3sat", "3xorsat", "maxcut", "graph_coloring"]
+_PROBLEM_FACTORIES: dict[str, type[Problem[Any, Any, Any]]] = {
+    "3sat": SAT3Problem,
+    "3xorsat": XORSAT3Problem,
+    "maxcut": MaxCutProblem,
+    "graph_coloring": GraphColoringProblem,
+}
+
+
+def _add_suite_generation_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--problem",
+        default="3sat",
+        choices=_PROBLEM_CHOICES,
+        help="Benchmark problem family (default: 3sat).",
+    )
+    parser.add_argument(
+        "--n-vars",
+        type=int,
+        default=10,
+        help="Number of variables per random instance (default: 10).",
+    )
+    parser.add_argument(
+        "--alpha",
+        type=float,
+        default=None,
+        help="Clause-to-variable ratio for 3-SAT (default: 4.26) or 3-XORSAT (default: 0.9).",
+    )
+    parser.add_argument(
+        "--edge-prob",
+        type=float,
+        default=0.5,
+        help="Edge probability for random Max-Cut or Graph Coloring (default: 0.5).",
+    )
+    parser.add_argument(
+        "--n-colors",
+        type=int,
+        default=3,
+        help="Number of colors for Graph Coloring (default: 3).",
+    )
+    parser.add_argument(
+        "--unplanted",
+        action="store_true",
+        help="Generate unplanted random 3-XORSAT or Graph Coloring instances.",
+    )
+    parser.add_argument(
+        "--weighted",
+        action="store_true",
+        help="Generate weighted random Max-Cut instances.",
+    )
+    parser.add_argument(
+        "--no-optimal",
+        action="store_true",
+        help="Skip brute-force optimal cut computation for Max-Cut.",
+    )
+    parser.add_argument(
+        "--n-instances",
+        type=int,
+        default=10,
+        help="Number of random instances to generate (default: 10).",
+    )
+    parser.add_argument(
+        "--suite-seed",
+        type=int,
+        default=0,
+        help="PRNG seed for suite generation (default: 0).",
+    )
 
 
 def _add_problem_and_suite_args(parser: argparse.ArgumentParser) -> None:
@@ -28,41 +102,12 @@ def _add_problem_and_suite_args(parser: argparse.ArgumentParser) -> None:
         help="Submission spec in 'path/to/file.py:symbol' or 'module:symbol' format.",
     )
     parser.add_argument(
-        "--problem",
-        default="3sat",
-        choices=["3sat"],
-        help="Benchmark problem family (default: 3sat).",
-    )
-    parser.add_argument(
         "--suite-file",
         type=Path,
         default=None,
         help="Path to a saved JSON benchmark suite. Overrides random generation flags.",
     )
-    parser.add_argument(
-        "--n-vars",
-        type=int,
-        default=10,
-        help="Number of variables per random 3-SAT instance (default: 10).",
-    )
-    parser.add_argument(
-        "--alpha",
-        type=float,
-        default=4.26,
-        help="Clause-to-variable ratio for random 3-SAT (default: 4.26).",
-    )
-    parser.add_argument(
-        "--n-instances",
-        type=int,
-        default=10,
-        help="Number of random 3-SAT instances to generate (default: 10).",
-    )
-    parser.add_argument(
-        "--suite-seed",
-        type=int,
-        default=0,
-        help="PRNG seed for suite generation (default: 0).",
-    )
+    _add_suite_generation_args(parser)
 
 
 def _add_validation_args(parser: argparse.ArgumentParser) -> None:
@@ -119,27 +164,69 @@ def _build_validation_config(args: argparse.Namespace) -> ValidationConfig:
     )
 
 
+def _generate_suite_from_args(
+    args: argparse.Namespace,
+    *,
+    name: str | None = None,
+) -> BenchmarkSuite[Any]:
+    if args.problem == "3sat":
+        alpha = 4.26 if args.alpha is None else args.alpha
+        return generate_random_3sat_suite(
+            n_vars=args.n_vars,
+            alpha=alpha,
+            n_instances=args.n_instances,
+            seed=args.suite_seed,
+            name=name,
+        )
+    if args.problem == "3xorsat":
+        alpha = 0.9 if args.alpha is None else args.alpha
+        return generate_random_3xorsat_suite(
+            n_vars=args.n_vars,
+            alpha=alpha,
+            n_instances=args.n_instances,
+            seed=args.suite_seed,
+            planted=not args.unplanted,
+            name=name,
+        )
+    if args.problem == "maxcut":
+        return generate_random_maxcut_suite(
+            n_vars=args.n_vars,
+            edge_prob=args.edge_prob,
+            n_instances=args.n_instances,
+            seed=args.suite_seed,
+            weighted=args.weighted,
+            compute_optimal=not args.no_optimal,
+            name=name,
+        )
+    if args.problem == "graph_coloring":
+        return generate_random_graph_coloring_suite(
+            n_vars=args.n_vars,
+            n_colors=args.n_colors,
+            edge_prob=args.edge_prob,
+            n_instances=args.n_instances,
+            seed=args.suite_seed,
+            planted=not args.unplanted,
+            name=name,
+        )
+    raise ValueError(f"Unsupported problem {args.problem!r}")
+
+
 def _resolve_problem_and_suite(
     args: argparse.Namespace,
 ) -> tuple[Problem[Any, Any, Any], BenchmarkSuite[Any]]:
-    if args.problem != "3sat":
+    factory = _PROBLEM_FACTORIES.get(args.problem)
+    if factory is None:
         raise ValueError(f"Unsupported problem {args.problem!r}")
-    problem: Problem[Any, Any, Any] = SAT3Problem()
+    problem: Problem[Any, Any, Any] = factory()
     if args.suite_file is not None:
-        suite = load_sat3_suite(args.suite_file)
+        suite = load_suite(args.suite_file)
         if suite.problem_name != problem.name:
             raise ValueError(
                 f"Suite problem_name {suite.problem_name!r} does not match "
                 f"selected problem {problem.name!r}"
             )
         return problem, suite
-    suite = generate_random_3sat_suite(
-        n_vars=args.n_vars,
-        alpha=args.alpha,
-        n_instances=args.n_instances,
-        seed=args.suite_seed,
-    )
-    return problem, suite
+    return problem, _generate_suite_from_args(args)
 
 
 def _fmt_metric(value: float | None, fmt: str = ".4f") -> str:
@@ -268,14 +355,8 @@ def _cmd_list_decoders(_args: argparse.Namespace) -> int:
 
 
 def _cmd_generate_suite(args: argparse.Namespace) -> int:
-    suite = generate_random_3sat_suite(
-        n_vars=args.n_vars,
-        alpha=args.alpha,
-        n_instances=args.n_instances,
-        seed=args.suite_seed,
-        name=args.name,
-    )
-    out_path = save_sat3_suite(suite, args.output)
+    suite = _generate_suite_from_args(args, name=args.name)
+    out_path = save_suite(suite, args.output)
     print(
         f"Generated suite {suite.name!r} ({len(suite.instances)} instances) "
         f"-> {out_path}"
@@ -344,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     eval_parser.add_argument(
         "--discretizer",
-        choices=["threshold", "sample"],
+        choices=["threshold", "sample", "argmax", "categorical"],
         default=None,
         help="Discretizer to compose with a soft decoder (default: None).",
     )
@@ -405,32 +486,9 @@ def build_parser() -> argparse.ArgumentParser:
     # mcb generate-suite
     gen_parser = subparsers.add_parser(
         "generate-suite",
-        help="Generate and save a deterministic random 3-SAT benchmark suite JSON.",
+        help="Generate and save a deterministic random benchmark suite JSON.",
     )
-    gen_parser.add_argument(
-        "--n-vars",
-        type=int,
-        default=10,
-        help="Number of variables per instance (default: 10).",
-    )
-    gen_parser.add_argument(
-        "--alpha",
-        type=float,
-        default=4.26,
-        help="Clause-to-variable ratio (default: 4.26).",
-    )
-    gen_parser.add_argument(
-        "--n-instances",
-        type=int,
-        default=10,
-        help="Number of instances in the suite (default: 10).",
-    )
-    gen_parser.add_argument(
-        "--suite-seed",
-        type=int,
-        default=0,
-        help="PRNG seed for suite generation (default: 0).",
-    )
+    _add_suite_generation_args(gen_parser)
     gen_parser.add_argument(
         "--name",
         type=str,

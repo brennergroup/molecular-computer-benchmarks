@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from mcb.cli import main as cli_main
-from mcb.io.serialization import load_report_dict, load_sat3_suite
+from mcb.io.serialization import load_report_dict, load_sat3_suite, load_suite
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,6 +51,9 @@ class TestCLIIntegration:
         assert "final_majority" in out
         assert "final_ratio" in out
         assert "tail_mean_ratio" in out
+        assert "final_argmax" in out
+        assert "final_categorical_ratio" in out
+        assert "tail_mean_categorical_ratio" in out
 
     def test_generate_suite_roundtrip(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path
@@ -284,3 +287,207 @@ class TestCLIIntegration:
         )
         assert rc_err != 0
         assert "Cannot combine a discretizer" in err_msg
+
+    def test_cli_xorsat3_maxcut_and_graph_coloring_workflows(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        # 1. 3-XORSAT: generate-suite -> validate -> eval
+        xor_suite_path = tmp_path / "xor_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "--problem",
+            "3xorsat",
+            "--n-vars",
+            "4",
+            "--alpha",
+            "1.0",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "3",
+            "--output",
+            str(xor_suite_path),
+        )
+        assert rc == 0, err
+        xor_suite = load_suite(xor_suite_path)
+        assert xor_suite.problem_name == "3xorsat"
+        assert len(xor_suite.instances) == 2
+
+        rc, out, err = _run_mcb(
+            capsys,
+            "validate",
+            "--problem",
+            "3xorsat",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
+            "--suite-file",
+            str(xor_suite_path),
+        )
+        assert rc == 0, err
+        assert "Validated 2 instance(s)" in out
+
+        xor_rep_path = tmp_path / "xor_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "--problem",
+            "3xorsat",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
+            "--suite-file",
+            str(xor_suite_path),
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(xor_rep_path),
+            "--quiet",
+        )
+        assert rc == 0, err
+        assert load_report_dict(xor_rep_path)["problem_name"] == "3xorsat"
+
+        # 2. Weighted Max-Cut: generate-suite -> validate -> eval
+        mc_suite_path = tmp_path / "mc_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "--problem",
+            "maxcut",
+            "--n-vars",
+            "4",
+            "--edge-prob",
+            "0.6",
+            "--weighted",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "4",
+            "--output",
+            str(mc_suite_path),
+        )
+        assert rc == 0, err
+        mc_suite = load_suite(mc_suite_path)
+        assert mc_suite.problem_name == "maxcut"
+        assert all(inst.optimal_cut is not None for inst in mc_suite.instances)
+
+        mc_rep_path = tmp_path / "mc_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "--problem",
+            "maxcut",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionDualRailCompiler",
+            "--suite-file",
+            str(mc_suite_path),
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(mc_rep_path),
+            "--quiet",
+        )
+        assert rc == 0, err
+        assert load_report_dict(mc_rep_path)["problem_name"] == "maxcut"
+
+        # 3. Graph k-Coloring: generate-suite -> validate -> eval (hard + soft categorical)
+        gc_suite_path = tmp_path / "gc_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "--problem",
+            "graph_coloring",
+            "--n-vars",
+            "4",
+            "--n-colors",
+            "3",
+            "--edge-prob",
+            "0.5",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "5",
+            "--output",
+            str(gc_suite_path),
+        )
+        assert rc == 0, err
+        gc_suite = load_suite(gc_suite_path)
+        assert gc_suite.problem_name == "graph_coloring"
+
+        rc, out, err = _run_mcb(
+            capsys,
+            "validate",
+            "--problem",
+            "graph_coloring",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+        )
+        assert rc == 0, err
+        assert "Validated 2 instance(s)" in out
+
+        gc_hard_rep = tmp_path / "gc_hard_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "--problem",
+            "graph_coloring",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+            "--decoder",
+            "final_argmax",
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(gc_hard_rep),
+            "--quiet",
+        )
+        assert rc == 0, err
+        gc_hard_dict = load_report_dict(gc_hard_rep)
+        assert gc_hard_dict["problem_name"] == "graph_coloring"
+        assert gc_hard_dict["decoder_name"] == "final_argmax"
+
+        gc_soft_rep = tmp_path / "gc_soft_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "--problem",
+            "graph_coloring",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+            "--decoder",
+            "final_categorical_ratio",
+            "--discretizer",
+            "categorical",
+            "--n-decode-samples",
+            "2",
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(gc_soft_rep),
+            "--quiet",
+        )
+        assert rc == 0, err
+        gc_soft_dict = load_report_dict(gc_soft_rep)
+        assert gc_soft_dict["decoder_name"] == "final_categorical_ratio+categorical"
+        assert all(r["n_assignments"] == 6 for r in gc_soft_dict["instance_reports"])

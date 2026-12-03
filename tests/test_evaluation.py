@@ -26,11 +26,21 @@ from mcb.evaluation.metrics import (
 from mcb.io.serialization import (
     load_report_dict,
     load_sat3_suite,
+    load_suite,
     save_report,
     save_sat3_suite,
+    save_suite,
 )
 from mcb.problems.base import BenchmarkSuite
-from mcb.problems.sat3 import SAT3Instance, SAT3Problem, SAT3Readout
+from mcb.problems.graph_coloring import generate_random_graph_coloring_suite
+from mcb.problems.maxcut import generate_random_maxcut_suite
+from mcb.problems.sat3 import (
+    SAT3Instance,
+    SAT3Problem,
+    SAT3Readout,
+    generate_random_3sat_suite,
+)
+from mcb.problems.xorsat3 import generate_random_3xorsat_suite
 from mcb.types import (
     BatchEvaluation,
     DecodedBatch,
@@ -622,3 +632,83 @@ class TestRNGIndependenceAndSerialization:
         )
         with pytest.raises(ValueError, match="integer dtype"):
             load_sat3_suite(bad_json)
+
+    def test_generic_suite_serialization_roundtrips_and_errors(
+        self, tmp_path: Path
+    ) -> None:
+        sat_suite = generate_random_3sat_suite(
+            n_vars=4, alpha=2.0, n_instances=2, seed=1
+        )
+        xor_suite = generate_random_3xorsat_suite(
+            n_vars=4, alpha=1.0, n_instances=2, seed=2
+        )
+        mc_weighted = generate_random_maxcut_suite(
+            n_vars=4, edge_prob=0.6, n_instances=2, seed=3, weighted=True
+        )
+        mc_no_opt = generate_random_maxcut_suite(
+            n_vars=4, edge_prob=0.5, n_instances=2, seed=4, compute_optimal=False
+        )
+        gc_suite = generate_random_graph_coloring_suite(
+            n_vars=4, n_colors=3, edge_prob=0.5, n_instances=2, seed=5
+        )
+
+        # 3-SAT
+        sat_path = tmp_path / "sat.json"
+        save_suite(sat_suite, sat_path)
+        sat_loaded = load_suite(sat_path)
+        assert sat_loaded.problem_name == "3sat"
+        assert sat_loaded.metadata == sat_suite.metadata
+        for a, b in zip(sat_suite.instances, sat_loaded.instances, strict=True):
+            assert np.array_equal(a.clauses, b.clauses)
+
+        # 3-XORSAT
+        xor_path = tmp_path / "xor.json"
+        save_suite(xor_suite, xor_path)
+        xor_loaded = load_suite(xor_path)
+        assert xor_loaded.problem_name == "3xorsat"
+        assert xor_loaded.metadata == xor_suite.metadata
+        for a, b in zip(xor_suite.instances, xor_loaded.instances, strict=True):
+            assert np.array_equal(a.clauses, b.clauses)
+            assert np.array_equal(a.rhs, b.rhs)
+
+        # Max-Cut (weighted with optimal_cut + unweighted with optimal_cut=None)
+        mc_w_path = tmp_path / "mc_w.json"
+        save_suite(mc_weighted, mc_w_path)
+        mc_w_loaded = load_suite(mc_w_path)
+        assert mc_w_loaded.problem_name == "maxcut"
+        for a, b in zip(mc_weighted.instances, mc_w_loaded.instances, strict=True):
+            assert np.array_equal(a.edges, b.edges)
+            assert a.weights is not None and b.weights is not None
+            assert np.allclose(a.weights, b.weights)
+            assert a.optimal_cut == pytest.approx(b.optimal_cut)
+
+        mc_n_path = tmp_path / "mc_n.json"
+        save_suite(mc_no_opt, mc_n_path)
+        mc_n_loaded = load_suite(mc_n_path)
+        assert all(inst.optimal_cut is None for inst in mc_n_loaded.instances)
+
+        # Graph Coloring
+        gc_path = tmp_path / "gc.json"
+        save_suite(gc_suite, gc_path)
+        gc_loaded = load_suite(gc_path)
+        assert gc_loaded.problem_name == "graph_coloring"
+        assert gc_loaded.metadata == gc_suite.metadata
+        for a, b in zip(gc_suite.instances, gc_loaded.instances, strict=True):
+            assert a.n_colors == b.n_colors
+            assert np.array_equal(a.edges, b.edges)
+
+        # Error cases: unknown problem_name and mismatched load_sat3_suite
+        with pytest.raises(ValueError, match="Unsupported suite problem_name"):
+            save_suite(
+                BenchmarkSuite("bad", "unknown_prob", ()),
+                tmp_path / "unknown.json",
+            )
+        unknown_json = tmp_path / "unknown_load.json"
+        unknown_json.write_text(
+            '{"name": "u", "problem_name": "unknown_prob", "instances": []}',
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Unsupported suite problem_name"):
+            load_suite(unknown_json)
+        with pytest.raises(ValueError, match="Expected problem_name='3sat'"):
+            load_sat3_suite(xor_path)

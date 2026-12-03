@@ -1,18 +1,21 @@
-"""JSON serialization helpers for benchmark reports and 3-SAT suites."""
+"""JSON serialization helpers for benchmark reports and problem suites."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import jax
 import numpy as np
 
-from mcb.problems.base import BenchmarkSuite
+from mcb.problems.base import BenchmarkSuite, ProblemInstance
+from mcb.problems.graph_coloring import GraphColoringInstance
+from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import SAT3Instance
+from mcb.problems.xorsat3 import XORSAT3Instance
 from mcb.types import BenchmarkReport
 
 
@@ -60,22 +63,217 @@ def load_report_dict(path: str | Path) -> dict[str, Any]:
     return data
 
 
-def save_sat3_suite(suite: BenchmarkSuite[SAT3Instance], path: str | Path) -> Path:
-    """Serialize a ``BenchmarkSuite[SAT3Instance]`` to JSON and return its Path."""
+def _require_keys(
+    item: dict[str, Any], keys: tuple[str, ...], path: str | Path, idx: int
+) -> None:
+    for key in keys:
+        if key not in item:
+            raise ValueError(
+                f"Suite file {path} instances[{idx}] is missing required key {key!r}"
+            )
+
+
+def _require_int_field(
+    item: dict[str, Any], key: str, path: str | Path, idx: int
+) -> int:
+    val = item[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise TypeError(
+            f"Suite file {path} instances[{idx}].{key} must be an integer, got {val!r}"
+        )
+    return val
+
+
+def _require_list_field(
+    item: dict[str, Any], key: str, path: str | Path, idx: int
+) -> list[Any]:
+    val = item[key]
+    if not isinstance(val, list):
+        raise TypeError(f"Suite file {path} instances[{idx}].{key} must be a list")
+    return val
+
+
+def _serialize_sat3_instance(inst: SAT3Instance) -> dict[str, Any]:
+    return {
+        "instance_id": inst.instance_id,
+        "n_vars": int(inst.n_vars),
+        "clauses": inst.clauses.tolist(),
+    }
+
+
+def _deserialize_sat3_instance(
+    item: dict[str, Any], path: str | Path, idx: int
+) -> SAT3Instance:
+    _require_keys(item, ("instance_id", "n_vars", "clauses"), path, idx)
+    n_vars_val = _require_int_field(item, "n_vars", path, idx)
+    raw_clauses = _require_list_field(item, "clauses", path, idx)
+    clauses = (
+        np.asarray(raw_clauses)
+        if len(raw_clauses) > 0
+        else np.empty((0, 3), dtype=np.int32)
+    )
+    return SAT3Instance(
+        instance_id=str(item["instance_id"]),
+        n_vars=n_vars_val,
+        clauses=clauses,
+    )
+
+
+def _serialize_xorsat3_instance(inst: XORSAT3Instance) -> dict[str, Any]:
+    return {
+        "instance_id": inst.instance_id,
+        "n_vars": int(inst.n_vars),
+        "clauses": inst.clauses.tolist(),
+        "rhs": inst.rhs.tolist(),
+    }
+
+
+def _deserialize_xorsat3_instance(
+    item: dict[str, Any], path: str | Path, idx: int
+) -> XORSAT3Instance:
+    _require_keys(item, ("instance_id", "n_vars", "clauses", "rhs"), path, idx)
+    n_vars_val = _require_int_field(item, "n_vars", path, idx)
+    raw_clauses = _require_list_field(item, "clauses", path, idx)
+    raw_rhs = _require_list_field(item, "rhs", path, idx)
+    clauses = (
+        np.asarray(raw_clauses)
+        if len(raw_clauses) > 0
+        else np.empty((0, 3), dtype=np.int32)
+    )
+    rhs = np.asarray(raw_rhs) if len(raw_rhs) > 0 else np.empty((0,), dtype=np.int32)
+    return XORSAT3Instance(
+        instance_id=str(item["instance_id"]),
+        n_vars=n_vars_val,
+        clauses=clauses,
+        rhs=rhs,
+    )
+
+
+def _serialize_maxcut_instance(inst: MaxCutInstance) -> dict[str, Any]:
+    return {
+        "instance_id": inst.instance_id,
+        "n_vars": int(inst.n_vars),
+        "edges": inst.edges.tolist(),
+        "weights": inst.weights.tolist() if inst.weights is not None else None,
+        "optimal_cut": inst.optimal_cut,
+    }
+
+
+def _deserialize_maxcut_instance(
+    item: dict[str, Any], path: str | Path, idx: int
+) -> MaxCutInstance:
+    _require_keys(item, ("instance_id", "n_vars", "edges"), path, idx)
+    n_vars_val = _require_int_field(item, "n_vars", path, idx)
+    raw_edges = _require_list_field(item, "edges", path, idx)
+    edges = (
+        np.asarray(raw_edges)
+        if len(raw_edges) > 0
+        else np.empty((0, 2), dtype=np.int32)
+    )
+    raw_weights = item.get("weights")
+    if raw_weights is None:
+        weights = None
+    elif isinstance(raw_weights, list):
+        weights = (
+            np.asarray(raw_weights)
+            if len(raw_weights) > 0
+            else np.empty((0,), dtype=np.float32)
+        )
+    else:
+        raise TypeError(
+            f"Suite file {path} instances[{idx}].weights must be a list or null"
+        )
+    return MaxCutInstance(
+        instance_id=str(item["instance_id"]),
+        n_vars=n_vars_val,
+        edges=edges,
+        weights=weights,
+        optimal_cut=item.get("optimal_cut"),
+    )
+
+
+def _serialize_graph_coloring_instance(
+    inst: GraphColoringInstance,
+) -> dict[str, Any]:
+    return {
+        "instance_id": inst.instance_id,
+        "n_vars": int(inst.n_vars),
+        "n_colors": int(inst.n_colors),
+        "edges": inst.edges.tolist(),
+    }
+
+
+def _deserialize_graph_coloring_instance(
+    item: dict[str, Any], path: str | Path, idx: int
+) -> GraphColoringInstance:
+    _require_keys(item, ("instance_id", "n_vars", "n_colors", "edges"), path, idx)
+    n_vars_val = _require_int_field(item, "n_vars", path, idx)
+    n_colors_val = _require_int_field(item, "n_colors", path, idx)
+    raw_edges = _require_list_field(item, "edges", path, idx)
+    edges = (
+        np.asarray(raw_edges)
+        if len(raw_edges) > 0
+        else np.empty((0, 2), dtype=np.int32)
+    )
+    return GraphColoringInstance(
+        instance_id=str(item["instance_id"]),
+        n_vars=n_vars_val,
+        n_colors=n_colors_val,
+        edges=edges,
+    )
+
+
+_CodecEntry = tuple[
+    type[ProblemInstance],
+    Callable[[Any], dict[str, Any]],
+    Callable[[dict[str, Any], str | Path, int], ProblemInstance],
+]
+
+_INSTANCE_CODECS: dict[str, _CodecEntry] = {
+    "3sat": (SAT3Instance, _serialize_sat3_instance, _deserialize_sat3_instance),
+    "3xorsat": (
+        XORSAT3Instance,
+        _serialize_xorsat3_instance,
+        _deserialize_xorsat3_instance,
+    ),
+    "maxcut": (
+        MaxCutInstance,
+        _serialize_maxcut_instance,
+        _deserialize_maxcut_instance,
+    ),
+    "graph_coloring": (
+        GraphColoringInstance,
+        _serialize_graph_coloring_instance,
+        _deserialize_graph_coloring_instance,
+    ),
+}
+
+
+def save_suite(suite: BenchmarkSuite[Any], path: str | Path) -> Path:
+    """Serialize a ``BenchmarkSuite`` for any built-in problem to JSON."""
+    codec = _INSTANCE_CODECS.get(suite.problem_name)
+    if codec is None:
+        raise ValueError(
+            f"Unsupported suite problem_name {suite.problem_name!r}; "
+            f"expected one of {sorted(_INSTANCE_CODECS)}"
+        )
+    expected_cls, serialize_fn, _ = codec
+    serialized_instances: list[dict[str, Any]] = []
+    for idx, inst in enumerate(suite.instances):
+        if not isinstance(inst, expected_cls):
+            raise TypeError(
+                f"Expected instances[{idx}] to be {expected_cls.__name__}, "
+                f"got {type(inst).__name__}"
+            )
+        serialized_instances.append(serialize_fn(inst))
+
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "name": suite.name,
         "problem_name": suite.problem_name,
         "metadata": to_jsonable(suite.metadata),
-        "instances": [
-            {
-                "instance_id": inst.instance_id,
-                "n_vars": int(inst.n_vars),
-                "clauses": inst.clauses.tolist(),
-            }
-            for inst in suite.instances
-        ],
+        "instances": serialized_instances,
     }
     out_path.write_text(
         json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8"
@@ -83,8 +281,8 @@ def save_sat3_suite(suite: BenchmarkSuite[SAT3Instance], path: str | Path) -> Pa
     return out_path
 
 
-def load_sat3_suite(path: str | Path) -> BenchmarkSuite[SAT3Instance]:
-    """Load a ``BenchmarkSuite[SAT3Instance]`` from a JSON file."""
+def load_suite(path: str | Path) -> BenchmarkSuite[Any]:
+    """Load a ``BenchmarkSuite`` JSON file for any built-in problem."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise TypeError(
@@ -96,45 +294,28 @@ def load_sat3_suite(path: str | Path) -> BenchmarkSuite[SAT3Instance]:
                 f"Suite file {path} is missing required key {required_key!r}"
             )
 
+    problem_name = str(data["problem_name"])
+    codec = _INSTANCE_CODECS.get(problem_name)
+    if codec is None:
+        raise ValueError(
+            f"Unsupported suite problem_name {problem_name!r} in {path}; "
+            f"expected one of {sorted(_INSTANCE_CODECS)}"
+        )
+    _, _, deserialize_fn = codec
+
     raw_instances = data["instances"]
     if not isinstance(raw_instances, list):
         raise TypeError(
             f"Suite file {path} 'instances' must be a list, got {type(raw_instances).__name__}"
         )
 
-    instances: list[SAT3Instance] = []
+    instances: list[ProblemInstance] = []
     for idx, item in enumerate(raw_instances):
         if not isinstance(item, dict):
             raise TypeError(
                 f"Suite file {path} instances[{idx}] must be an object, got {type(item).__name__}"
             )
-        for item_key in ("instance_id", "n_vars", "clauses"):
-            if item_key not in item:
-                raise ValueError(
-                    f"Suite file {path} instances[{idx}] is missing required key {item_key!r}"
-                )
-        raw_clauses = item["clauses"]
-        if not isinstance(raw_clauses, list):
-            raise TypeError(
-                f"Suite file {path} instances[{idx}].clauses must be a list"
-            )
-        clauses = (
-            np.asarray(raw_clauses)
-            if len(raw_clauses) > 0
-            else np.empty((0, 3), dtype=np.int32)
-        )
-        n_vars_val = item["n_vars"]
-        if isinstance(n_vars_val, bool) or not isinstance(n_vars_val, int):
-            raise TypeError(
-                f"Suite file {path} instances[{idx}].n_vars must be an integer, got {n_vars_val!r}"
-            )
-        instances.append(
-            SAT3Instance(
-                instance_id=str(item["instance_id"]),
-                n_vars=n_vars_val,
-                clauses=clauses,
-            )
-        )
+        instances.append(deserialize_fn(item, path, idx))
 
     metadata = data.get("metadata", {})
     if not isinstance(metadata, dict):
@@ -144,16 +325,37 @@ def load_sat3_suite(path: str | Path) -> BenchmarkSuite[SAT3Instance]:
 
     return BenchmarkSuite(
         name=str(data["name"]),
-        problem_name=str(data["problem_name"]),
+        problem_name=problem_name,
         instances=tuple(instances),
         metadata=dict(metadata),
     )
 
 
+def save_sat3_suite(suite: BenchmarkSuite[SAT3Instance], path: str | Path) -> Path:
+    """Serialize a ``BenchmarkSuite[SAT3Instance]`` to JSON and return its Path."""
+    if suite.problem_name != "3sat":
+        raise ValueError(
+            f"save_sat3_suite expects problem_name='3sat', got {suite.problem_name!r}"
+        )
+    return save_suite(suite, path)
+
+
+def load_sat3_suite(path: str | Path) -> BenchmarkSuite[SAT3Instance]:
+    """Load a ``BenchmarkSuite[SAT3Instance]`` from a JSON file."""
+    suite = load_suite(path)
+    if suite.problem_name != "3sat":
+        raise ValueError(
+            f"Expected problem_name='3sat' in {path}, got {suite.problem_name!r}"
+        )
+    return suite
+
+
 __all__ = [
     "load_report_dict",
     "load_sat3_suite",
+    "load_suite",
     "save_report",
     "save_sat3_suite",
+    "save_suite",
     "to_jsonable",
 ]

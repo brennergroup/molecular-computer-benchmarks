@@ -8,7 +8,11 @@ import equinox as eqx
 import jax.numpy as jnp
 import stochastix as stx
 
+from mcb.problems.base import DualRailReadout, OneHotReadout
+from mcb.problems.graph_coloring import GraphColoringInstance
+from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
+from mcb.problems.xorsat3 import XORSAT3Instance
 from mcb.submissions.base import Submission
 from mcb.types import MolecularSystem
 
@@ -226,3 +230,53 @@ def make_simple_binary_network(
         )
     reactions.extend(reactions_extra)
     return stx.ReactionNetwork(reactions), SAT3Readout(var_species=pairs)
+
+
+class ToyMassActionDualRailCompiler(
+    Submission[XORSAT3Instance | MaxCutInstance, DualRailReadout]
+):
+    """Reversible dual-rail MassAction compiler compatible with 3-XORSAT and Max-Cut."""
+
+    def __init__(self, name: str = "toy_dual_rail") -> None:
+        self.name = name
+
+    def build(
+        self, instance: XORSAT3Instance | MaxCutInstance
+    ) -> MolecularSystem[DualRailReadout]:
+        """Compile a binary problem instance into reversible variable pairs."""
+        net, sat_readout = make_simple_binary_network(n_vars=instance.n_vars)
+        x0 = dict.fromkeys(net.species, 5.0)
+        return MolecularSystem(
+            network=net,
+            x0=x0,
+            readout=DualRailReadout(var_species=sat_readout.var_species),
+        )
+
+
+class ToyMassActionColoringCompiler(Submission[GraphColoringInstance, OneHotReadout]):
+    """Reversible cyclic MassAction compiler for Graph k-Coloring instances."""
+
+    def __init__(self, name: str = "toy_coloring") -> None:
+        self.name = name
+
+    def build(self, instance: GraphColoringInstance) -> MolecularSystem[OneHotReadout]:
+        """Compile a Graph Coloring instance into cyclic k-state species per vertex."""
+        groups = tuple(
+            tuple(f"v{i}_c{c}" for c in range(instance.n_colors))
+            for i in range(instance.n_vars)
+        )
+        reactions: list[stx.Reaction] = []
+        x0: dict[str, float] = {}
+        for group in groups:
+            for c_idx in range(instance.n_colors):
+                src = group[c_idx]
+                dst = group[(c_idx + 1) % instance.n_colors]
+                reactions.append(
+                    stx.Reaction(f"{src} -> {dst}", stx.kinetics.MassAction(k=1.0))
+                )
+                x0[src] = 4.0
+        return MolecularSystem(
+            network=stx.ReactionNetwork(reactions),
+            x0=x0,
+            readout=OneHotReadout(var_species=groups),
+        )

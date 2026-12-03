@@ -14,10 +14,10 @@
 | :--- | :--- |
 | `mcb/types.py` | Immutable configs, system container, batch results, and report dataclasses |
 | `mcb/submissions/` | `Submission`, `NetworkSubmission`, `FunctionSubmission`, dynamic `load_submission` |
-| `mcb/problems/` | `Problem`, `ProblemInstance`, `ReadoutSpec`, `BenchmarkSuite`, built-in 3-SAT |
+| `mcb/problems/` | `Problem`, `ProblemInstance`, `ReadoutSpec`, `BenchmarkSuite`, 3-SAT, 3-XORSAT, Max-Cut, Graph Coloring |
 | `mcb/validation/` | Structural, propensity, readout, and resource-limit checks (`validate_system`) |
 | `mcb/simulation/` | `DirectMethod` JAX runner (`simulate_system` with `vmap` + chunking) |
-| `mcb/decoding/` | `Decoder`, `SoftDecoder`, `Discretizer`, compositions, built-ins, and registry |
+| `mcb/decoding/` | `Decoder`, `SoftDecoder`, `Discretizer`, binary & categorical decoders, and registry |
 | `mcb/evaluation/` | `evaluate_submission`, `evaluate_results`, `build_instance_report`, `build_benchmark_report` |
 | `mcb/io/` | JSON serialization for suites and reports (`allow_nan=False`) |
 | `mcb/testing/` | Public contract checks (`check_*_contract`) and `ContractError` |

@@ -13,17 +13,22 @@ All user-facing extension points are plain `abc.ABC` classes (avoiding JAX PyTre
 
 - **`ProblemInstance`** *(ABC)* — single problem instance with non-empty `instance_id: str` and JSON-serializable `to_metadata()`.
 - **`ReadoutSpec`** *(ABC)* — declares `species_names() -> tuple[str, ...]` linking a CRN to problem variables.
-- **`BinaryPairReadout(ReadoutSpec)`** *(ABC)* — adds `extract(results) -> (x_true, x_false)` so binary decoders are decoupled from problem details.
+- **`BinaryPairReadout(ReadoutSpec)`** *(ABC)* — adds `extract(results) -> (x_true, x_false)` so binary decoders are decoupled from problem details. Concrete implementation: **`DualRailReadout`**.
+- **`CategoricalReadout(ReadoutSpec)`** *(ABC)* — adds `extract(results) -> jax.Array` of shape `(..., n_timepoints, n_vars, n_classes)` for multi-class problems. Concrete implementation: **`OneHotReadout`**.
 - **`Problem[InstanceT, SolutionT, ReadoutSpecT]`** *(ABC)* — defines `name: str`, `validate_readout(readout, network, instance)`, and `evaluate_batch(instance, assignments) -> BatchEvaluation`.
-- **`BenchmarkSuite[InstanceT]`** — frozen collection `(name, problem_name, instances, metadata)` of instances from one problem family.
-- **Built-in 3-SAT (`mcb.problems.sat3`):** `SAT3Problem`, `SAT3Instance` (with DIMACS I/O), `SAT3Readout`, `generate_random_3sat_instance`, and `generate_random_3sat_suite`.
+- **`BenchmarkSuite[InstanceT]`** — frozen collection `(name, problem_name, instances, metadata)` of instances from one problem family (`save_suite` / `load_suite` in `mcb.io` handle all built-in problems).
+- **Built-in problems (`mcb.problems`):**
+  - **3-SAT (`sat3`):** `SAT3Problem`, `SAT3Instance` (with DIMACS I/O), `SAT3Readout`, `generate_random_3sat_instance`, `generate_random_3sat_suite`.
+  - **3-XORSAT (`xorsat3`):** `XORSAT3Problem`, `XORSAT3Instance`, `generate_random_3xorsat_instance`, `generate_random_3xorsat_suite`.
+  - **Max-Cut (`maxcut`):** `MaxCutProblem`, `MaxCutInstance`, `exact_max_cut_value`, `generate_random_maxcut_instance`, `generate_random_maxcut_suite`.
+  - **Graph k-Coloring (`graph_coloring`):** `GraphColoringProblem`, `GraphColoringInstance`, `generate_random_graph_coloring_instance`, `generate_random_graph_coloring_suite`.
 
 ## Decoders & Discretizers (`mcb.decoding`)
 
 - **`Decoder[ReadoutSpecT, SolutionT]`** *(ABC)* — hard decoder: `name: str`, `requires_trajectory: bool = False`, and `decode(results, readout, *, key=None, T=None) -> DecodedBatch`.
 - **`SoftDecoder[ReadoutSpecT]`** *(ABC)* — continuous decoder: `decode_probs(results, readout, *, T=None) -> jax.Array` in `[0, 1]`. Composes with any `Discretizer` via `.with_discretizer(discretizer)` or `SoftToHardDecoder(soft_decoder, discretizer)`.
 - **`Discretizer[SolutionT]`** *(ABC)* — maps probability arrays to `(assignments, replicate_ids, valid)`.
-- **Built-ins:** `FinalMajorityDecoder`, `FinalRatioSoftDecoder`, `TailMeanRatioSoftDecoder`; discretizers `ThresholdDiscretizer`, `BernoulliSampler`, `ArgmaxDiscretizer`, `CategoricalSampler`; registry helpers `resolve_decoder`, `list_decoders`, `register_decoder`.
+- **Built-ins:** binary (`FinalMajorityDecoder`, `FinalRatioSoftDecoder`, `TailMeanRatioSoftDecoder`), categorical (`FinalArgmaxDecoder`, `FinalCategoricalRatioSoftDecoder`, `TailMeanCategoricalRatioSoftDecoder`), discretizers (`ThresholdDiscretizer`, `BernoulliSampler`, `ArgmaxDiscretizer`, `CategoricalSampler`), and registry helpers (`resolve_decoder`, `list_decoders`, `register_decoder`).
 
 ## Core Data & Config Types (`mcb.types`)
 
