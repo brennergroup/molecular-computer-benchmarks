@@ -17,6 +17,11 @@ from mcb.decoding.binary import (
     FinalRatioSoftDecoder,
     TailMeanRatioSoftDecoder,
 )
+from mcb.decoding.categorical import (
+    FinalArgmaxDecoder,
+    FinalCategoricalRatioSoftDecoder,
+    TailMeanCategoricalRatioSoftDecoder,
+)
 from mcb.decoding.discretizers import (
     ArgmaxDiscretizer,
     BernoulliSampler,
@@ -24,6 +29,7 @@ from mcb.decoding.discretizers import (
     ThresholdDiscretizer,
 )
 from mcb.decoding.registry import resolve_decoder
+from mcb.problems.base import DualRailReadout, OneHotReadout
 from mcb.problems.sat3 import SAT3Instance, SAT3Problem, SAT3Readout
 from mcb.simulation.runner import simulate_system
 from mcb.types import SimConfig
@@ -458,3 +464,183 @@ class CustomSoftDecoder(SoftDecoder):
             resolve_decoder("final_majority", discretizer="threshold")
         with pytest.raises(ValueError, match="Cannot combine a discretizer"):
             resolve_decoder("final_majority", discretizer="sample")
+        with pytest.raises(ValueError, match="Cannot combine a discretizer"):
+            resolve_decoder("final_argmax", discretizer="argmax")
+
+    def test_resolve_categorical_registry_defaults(self) -> None:
+        hard = resolve_decoder("final_argmax")
+        assert isinstance(hard, FinalArgmaxDecoder)
+        assert hard.name == "final_argmax"
+
+        soft_final = resolve_decoder("final_categorical_ratio")
+        assert isinstance(soft_final, SoftToHardDecoder)
+        assert soft_final.name == "final_categorical_ratio+argmax"
+
+        soft_tail = resolve_decoder(
+            "tail_mean_categorical_ratio", discretizer="categorical", n_samples=3
+        )
+        assert isinstance(soft_tail, SoftToHardDecoder)
+        assert soft_tail.name == "tail_mean_categorical_ratio+categorical"
+        assert soft_tail.requires_trajectory is True
+
+
+class TestCategoricalReadoutAndDecoders:
+    """Tests for OneHotReadout, FinalArgmaxDecoder, and categorical soft decoders."""
+
+    def test_one_hot_readout_and_final_argmax_tie_policies(self) -> None:
+        species = ("v0_c0", "v0_c1", "v0_c2", "v1_c0", "v1_c1", "v1_c2")
+        readout = OneHotReadout(
+            var_species=(
+                ("v0_c0", "v0_c1", "v0_c2"),
+                ("v1_c0", "v1_c1", "v1_c2"),
+            )
+        )
+        assert readout.species_names() == species
+        # Rep 0: v0 tied between c0 & c2 (5 vs 1 vs 5), v1 clear c1 (1 vs 7 vs 2)
+        # Rep 1: v0 clear c2 (0 vs 2 vs 9), v1 clear c0 (4 vs 3 vs 1)
+        x = np.array(
+            [
+                [[5.0, 1.0, 5.0, 1.0, 7.0, 2.0]],
+                [[0.0, 2.0, 9.0, 4.0, 3.0, 1.0]],
+            ]
+        )
+        results = _make_mock_results(x, np.array([[1.0], [1.0]]), species)
+
+        dec_first = FinalArgmaxDecoder(tie_policy="first").decode(results, readout)
+        assert dec_first.valid is None
+        assert np.array_equal(dec_first.replicate_ids, np.array([0, 1]))
+        assert np.array_equal(dec_first.assignments, np.array([[0, 1], [2, 0]]))
+
+        dec_invalid = FinalArgmaxDecoder(tie_policy="invalid").decode(results, readout)
+        assert dec_invalid.valid is not None
+        assert np.array_equal(dec_invalid.valid, np.array([False, True]))
+        assert np.array_equal(dec_invalid.assignments, np.array([[0, 1], [2, 0]]))
+
+        dec_rand_a = FinalArgmaxDecoder(tie_policy="random").decode(
+            results, readout, key=jax.random.PRNGKey(17)
+        )
+        dec_rand_b = FinalArgmaxDecoder(tie_policy="random").decode(
+            results, readout, key=jax.random.PRNGKey(17)
+        )
+        assert dec_rand_a.valid is None
+        assert np.array_equal(dec_rand_a.assignments, dec_rand_b.assignments)
+        assert int(dec_rand_a.assignments[0, 0]) in (0, 2)
+        assert int(dec_rand_a.assignments[0, 1]) == 1
+        assert np.array_equal(dec_rand_a.assignments[1], np.array([2, 0]))
+
+        with pytest.raises(ValueError, match="key"):
+            FinalArgmaxDecoder(tie_policy="random").decode(results, readout, key=None)
+
+    def test_categorical_soft_decoders_zero_over_zero_and_grad(self) -> None:
+        species = ("v0_c0", "v0_c1", "v0_c2", "v1_c0", "v1_c1", "v1_c2")
+        readout = OneHotReadout(
+            var_species=(
+                ("v0_c0", "v0_c1", "v0_c2"),
+                ("v1_c0", "v1_c1", "v1_c2"),
+            )
+        )
+        t = jnp.array([[0.0, 1.0], [0.0, 1.0]], dtype=jnp.float32)
+        # Rep 0, var 1 has all zeros -> uniform 1/3 probabilities & finite grads
+        x_in = jnp.array(
+            [
+                [[3.0, 1.0, 0.0, 0.0, 0.0, 0.0], [3.0, 1.0, 0.0, 0.0, 0.0, 0.0]],
+                [[1.0, 2.0, 1.0, 6.0, 2.0, 2.0], [1.0, 2.0, 1.0, 6.0, 2.0, 2.0]],
+            ],
+            dtype=jnp.float32,
+        )
+        res = stx.SimulationResults(
+            x=x_in,
+            t=t,
+            propensities=None,
+            reactions=None,
+            time_overflow=jnp.zeros(2, dtype=bool),
+            species=species,
+        )
+
+        final_cat = FinalCategoricalRatioSoftDecoder()
+        probs = final_cat.decode_probs(res, readout)
+        assert probs.shape == (2, 2, 3)
+        assert np.allclose(probs[0, 0], np.array([0.75, 0.25, 0.0]))
+        assert np.allclose(probs[0, 1], np.full(3, 1.0 / 3.0))
+        assert np.allclose(probs[1, 1], np.array([0.6, 0.2, 0.2]))
+
+        tail_cat = TailMeanCategoricalRatioSoftDecoder(tail_fraction=0.5, n_grid=4)
+        probs_tail = tail_cat.decode_probs(res, readout, T=1.0)
+        assert np.allclose(probs_tail, probs)
+
+        grad_final = jax.jit(
+            jax.grad(
+                lambda arr: jnp.sum(
+                    final_cat.decode_probs(
+                        stx.SimulationResults(
+                            x=arr,
+                            t=t,
+                            propensities=None,
+                            reactions=None,
+                            time_overflow=jnp.zeros(2, dtype=bool),
+                            species=species,
+                        ),
+                        readout,
+                    )
+                    ** 2
+                )
+            )
+        )(x_in)
+        grad_tail = jax.jit(
+            jax.grad(
+                lambda arr: jnp.sum(
+                    tail_cat.decode_probs(
+                        stx.SimulationResults(
+                            x=arr,
+                            t=t,
+                            propensities=None,
+                            reactions=None,
+                            time_overflow=jnp.zeros(2, dtype=bool),
+                            species=species,
+                        ),
+                        readout,
+                        T=1.0,
+                    )
+                    ** 2
+                )
+            )
+        )(x_in)
+        assert bool(jnp.all(jnp.isfinite(grad_final)))
+        assert bool(jnp.all(jnp.isfinite(grad_tail)))
+
+    def test_tail_mean_categorical_with_stochastix_trajectory(self) -> None:
+        # 2 variables x 3 colors -> forward conversion c0 -> c2 for v0, c1 -> c0 for v1
+        reactions = [
+            stx.Reaction("v0_c0 -> v0_c2", stx.kinetics.MassAction(k=20.0)),
+            stx.Reaction("v1_c1 -> v1_c0", stx.kinetics.MassAction(k=20.0)),
+            stx.Reaction("v0_c1 -> v0_c2", stx.kinetics.MassAction(k=20.0)),
+            stx.Reaction("v1_c2 -> v1_c0", stx.kinetics.MassAction(k=20.0)),
+        ]
+        net = stx.ReactionNetwork(reactions)
+        readout = OneHotReadout(
+            var_species=(
+                ("v0_c0", "v0_c1", "v0_c2"),
+                ("v1_c0", "v1_c1", "v1_c2"),
+            )
+        )
+        x0 = {
+            "v0_c0": 4.0,
+            "v0_c1": 1.0,
+            "v0_c2": 0.0,
+            "v1_c0": 0.0,
+            "v1_c1": 4.0,
+            "v1_c2": 1.0,
+        }
+        x0_arr = stx.pytree_to_state(x0, net.species)
+        cfg = SimConfig(T=5.0, max_steps=100, n_replicates=3, sim_seed=0)
+        results, _ = simulate_system(net, x0_arr, cfg, requires_trajectory=True)
+
+        tail_soft = TailMeanCategoricalRatioSoftDecoder(tail_fraction=0.2, n_grid=10)
+        probs = tail_soft.decode_probs(results, readout, T=cfg.T)
+        assert probs.shape == (3, 2, 3)
+        assert np.allclose(probs[:, 0, 2], 1.0)
+        assert np.allclose(probs[:, 1, 0], 1.0)
+
+        # DualRailReadout works identically to SAT3Readout
+        dr = DualRailReadout(var_species=(("v0_c0", "v0_c1"), ("v1_c0", "v1_c1")))
+        assert isinstance(SAT3Readout(dr.var_species), DualRailReadout)

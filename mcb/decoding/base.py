@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 
 import jax
+import jax.numpy as jnp
+import numpy as np
 import stochastix as stx
 
-from mcb.problems.base import BinaryPairReadout
+from mcb.problems.base import BinaryPairReadout, CategoricalReadout
 from mcb.types import DecodedBatch
 
 
@@ -166,8 +169,59 @@ class SoftToHardDecoder[ReadoutSpecT, SolutionT](Decoder[ReadoutSpecT, SolutionT
         )
 
 
+def _validate_tail_params(tail_fraction: float, n_grid: int) -> tuple[float, int]:
+    """Validate ``tail_fraction`` in ``(0.0, 1.0]`` and ``n_grid >= 2``."""
+    if isinstance(tail_fraction, bool) or not isinstance(
+        tail_fraction, (int, float, np.floating, np.integer)
+    ):
+        raise TypeError(f"tail_fraction must be a real number, got {tail_fraction!r}")
+    frac = float(tail_fraction)
+    if not (math.isfinite(frac) and 0.0 < frac <= 1.0):
+        raise ValueError(f"tail_fraction must be in (0.0, 1.0], got {tail_fraction!r}")
+    if isinstance(n_grid, bool) or not isinstance(n_grid, (int, np.integer)):
+        raise TypeError(f"n_grid must be an integer >= 2, got {n_grid!r}")
+    grid_size = int(n_grid)
+    if grid_size < 2:
+        raise ValueError(f"n_grid must be >= 2, got {n_grid!r}")
+    return frac, grid_size
+
+
+def _build_tail_grid(
+    results: stx.SimulationResults,
+    *,
+    T: float | None,
+    tail_fraction: float,
+    n_grid: int,
+) -> jax.Array:
+    """Resolve time horizon and build the ``(n_grid,)`` tail interpolation grid."""
+    if T is not None:
+        if isinstance(T, jax.core.Tracer):
+            t_end: float | jax.Array = T
+        else:
+            if isinstance(T, bool) or not (
+                isinstance(T, (int, float, np.integer, np.floating, jax.Array))
+                and math.isfinite(float(T))
+                and float(T) >= 0.0
+            ):
+                raise ValueError(f"T must be finite and >= 0, got {T!r}")
+            t_end = float(T)
+    else:
+        t_max = jnp.max(results.t[..., -1])
+        if not isinstance(t_max, jax.core.Tracer):
+            t_max_val = float(t_max)
+            if not (math.isfinite(t_max_val) and t_max_val >= 0.0):
+                raise ValueError(
+                    f"Simulation final time must be finite and >= 0, got {t_max_val!r}"
+                )
+        t_end = t_max
+
+    t_start = (1.0 - tail_fraction) * t_end
+    return jnp.linspace(t_start, t_end, n_grid)
+
+
 __all__ = [
     "BinaryPairReadout",
+    "CategoricalReadout",
     "Decoder",
     "Discretizer",
     "SoftDecoder",

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-import math
 from typing import Literal
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 import stochastix as stx
 
-from mcb.decoding.base import BinaryPairReadout, Decoder, SoftDecoder
+from mcb.decoding.base import (
+    BinaryPairReadout,
+    Decoder,
+    SoftDecoder,
+    _build_tail_grid,
+    _validate_tail_params,
+)
 from mcb.decoding.discretizers import (
     TiePolicy,
     resolve_binary_ties,
@@ -124,23 +128,7 @@ class TailMeanRatioSoftDecoder(SoftDecoder[BinaryPairReadout]):
         n_grid: int = 20,
         time_kernel_bw: float | jax.Array | Literal["adaptive"] = 0,
     ) -> None:
-        if isinstance(tail_fraction, bool) or not isinstance(
-            tail_fraction, (int, float, np.floating, np.integer)
-        ):
-            raise TypeError(
-                f"tail_fraction must be a real number, got {tail_fraction!r}"
-            )
-        frac = float(tail_fraction)
-        if not (math.isfinite(frac) and 0.0 < frac <= 1.0):
-            raise ValueError(
-                f"tail_fraction must be in (0.0, 1.0], got {tail_fraction!r}"
-            )
-        if isinstance(n_grid, bool) or not isinstance(n_grid, (int, np.integer)):
-            raise TypeError(f"n_grid must be an integer >= 2, got {n_grid!r}")
-        grid_size = int(n_grid)
-        if grid_size < 2:
-            raise ValueError(f"n_grid must be >= 2, got {n_grid!r}")
-
+        frac, grid_size = _validate_tail_params(tail_fraction, n_grid)
         self.tail_fraction: float = frac
         self.n_grid: int = grid_size
         self.time_kernel_bw = time_kernel_bw
@@ -160,29 +148,12 @@ class TailMeanRatioSoftDecoder(SoftDecoder[BinaryPairReadout]):
                 f"Expected a BinaryPairReadout, got {type(readout).__name__}"
             )
 
-        if T is not None:
-            if isinstance(T, jax.core.Tracer):
-                t_end: float | jax.Array = T
-            else:
-                if isinstance(T, bool) or not (
-                    isinstance(T, (int, float, np.integer, np.floating, jax.Array))
-                    and math.isfinite(float(T))
-                    and float(T) >= 0.0
-                ):
-                    raise ValueError(f"T must be finite and >= 0, got {T!r}")
-                t_end = float(T)
-        else:
-            t_max = jnp.max(results.t[..., -1])
-            if not isinstance(t_max, jax.core.Tracer):
-                t_max_val = float(t_max)
-                if not (math.isfinite(t_max_val) and t_max_val >= 0.0):
-                    raise ValueError(
-                        f"Simulation final time must be finite and >= 0, got {t_max_val!r}"
-                    )
-            t_end = t_max
-
-        t_start = (1.0 - self.tail_fraction) * t_end
-        t_grid = jnp.linspace(t_start, t_end, self.n_grid)
+        t_grid = _build_tail_grid(
+            results,
+            T=T,
+            tail_fraction=self.tail_fraction,
+            n_grid=self.n_grid,
+        )
         # Default time_kernel_bw=0 works even when save_propensities=False.
         interp = results.interpolate(t_grid, time_kernel_bw=self.time_kernel_bw)
         x_t, x_f = _extract_pair(interp, readout)

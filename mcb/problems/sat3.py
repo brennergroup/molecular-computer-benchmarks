@@ -13,7 +13,13 @@ import stochastix as stx
 
 from mcb.types import BatchEvaluation
 
-from .base import BenchmarkSuite, BinaryPairReadout, Problem, ProblemInstance
+from .base import (
+    BenchmarkSuite,
+    DualRailReadout,
+    Problem,
+    ProblemInstance,
+    validate_dual_rail_readout,
+)
 
 
 def _validate_n_vars(n_vars: int) -> int:
@@ -176,40 +182,11 @@ class SAT3Instance(ProblemInstance):
 
 
 @dataclass(frozen=True)
-class SAT3Readout(BinaryPairReadout):
-    """Dual-rail readout mapping each variable to (true_species, false_species)."""
-
-    var_species: tuple[tuple[str, str], ...]
-
-    def species_names(self) -> tuple[str, ...]:
-        """Return flattened tuple of all 2 * n_vars readout species names."""
-        return tuple(name for pair in self.var_species for name in pair)
-
-    def extract(self, results: stx.SimulationResults) -> tuple[jax.Array, jax.Array]:
-        """Extract (x_true, x_false) trajectory arrays of shape (..., n_t, n_vars)."""
-        if results.species is None:
-            raise ValueError("results.species must not be None to extract readout")
-
-        species_index = {name: i for i, name in enumerate(results.species)}
-        try:
-            true_idx = jnp.array(
-                [species_index[t_name] for t_name, _ in self.var_species],
-                dtype=jnp.int32,
-            )
-            false_idx = jnp.array(
-                [species_index[f_name] for _, f_name in self.var_species],
-                dtype=jnp.int32,
-            )
-        except KeyError as exc:
-            raise ValueError(
-                f"Readout species {exc.args[0]!r} not found in simulation results"
-            ) from exc
-
-        x = jnp.asarray(results.x)
-        return x[..., true_idx], x[..., false_idx]
+class SAT3Readout(DualRailReadout):
+    """Dual-rail readout mapping each variable to ``(true_species, false_species)``."""
 
 
-class SAT3Problem(Problem[SAT3Instance, jax.Array, SAT3Readout]):
+class SAT3Problem(Problem[SAT3Instance, jax.Array, DualRailReadout]):
     """3-SAT benchmark problem implementing readout validation and batch evaluation."""
 
     name: str = "3sat"
@@ -220,43 +197,13 @@ class SAT3Problem(Problem[SAT3Instance, jax.Array, SAT3Readout]):
         network: stx.ReactionNetwork,
         instance: SAT3Instance,
     ) -> None:
-        """Verify readout is a valid SAT3Readout matching network species and instance."""
-        if not isinstance(readout, SAT3Readout):
-            raise ValueError(  # noqa: TRY004
-                f"Expected SAT3Readout, got {type(readout).__name__}"
-            )
-        if len(readout.var_species) != instance.n_vars:
-            raise ValueError(
-                f"SAT3Readout has {len(readout.var_species)} variable pairs, "
-                f"expected {instance.n_vars}"
-            )
-
-        network_species = set(network.species)
-        seen: set[str] = set()
-        for var_idx, pair in enumerate(readout.var_species):
-            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
-                raise ValueError(
-                    f"Readout entry for variable {var_idx} must be a 2-tuple/pair, "
-                    f"got {pair!r}"
-                )
-            t_name, f_name = pair
-            if not isinstance(t_name, str) or not isinstance(f_name, str):
-                raise ValueError(  # noqa: TRY004
-                    f"Readout species names for variable {var_idx} must be strings, "
-                    f"got ({type(t_name).__name__}, {type(f_name).__name__})"
-                )
-            for species_name in (t_name, f_name):
-                if species_name not in network_species:
-                    raise ValueError(
-                        f"Readout species {species_name!r} (variable {var_idx}) "
-                        "is not in network.species"
-                    )
-                if species_name in seen:
-                    raise ValueError(
-                        f"Duplicate readout species {species_name!r}: all "
-                        f"{2 * instance.n_vars} species must be distinct"
-                    )
-                seen.add(species_name)
+        """Verify readout is a valid SAT3Readout or DualRailReadout matching network species and instance."""
+        validate_dual_rail_readout(
+            readout,
+            network,
+            instance.n_vars,
+            expected_name="SAT3Readout or DualRailReadout",
+        )
 
     def evaluate_batch(
         self,

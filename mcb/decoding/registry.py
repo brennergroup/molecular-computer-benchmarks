@@ -13,6 +13,11 @@ from mcb.decoding.binary import (
     FinalRatioSoftDecoder,
     TailMeanRatioSoftDecoder,
 )
+from mcb.decoding.categorical import (
+    FinalArgmaxDecoder,
+    FinalCategoricalRatioSoftDecoder,
+    TailMeanCategoricalRatioSoftDecoder,
+)
 from mcb.decoding.discretizers import (
     ArgmaxDiscretizer,
     BernoulliSampler,
@@ -32,6 +37,7 @@ class DecoderInfo:
     requires_trajectory: bool
     description: str
     factory: Callable[..., Any]
+    default_discretizer: str = "threshold"
 
 
 _DECODER_REGISTRY: dict[str, DecoderInfo] = {}
@@ -44,6 +50,7 @@ def register_decoder(
     description: str = "",
     factory: Callable[..., Any] | None = None,
     *,
+    default_discretizer: str = "threshold",
     overwrite: bool = False,
 ) -> DecoderInfo:
     """Register a decoder in the built-in registry."""
@@ -68,6 +75,7 @@ def register_decoder(
             requires_trajectory=bool(requires_trajectory),
             description=description,
             factory=factory,
+            default_discretizer=default_discretizer,
         )
 
     if not overwrite and info.name in _DECODER_REGISTRY:
@@ -127,13 +135,16 @@ def resolve_decoder(
 ) -> Decoder[Any, Any]:
     """Resolve a built-in decoder name or ``module/path:symbol`` into a hard Decoder."""
     if spec in _DECODER_REGISTRY:
+        info = _DECODER_REGISTRY[spec]
         obj = _instantiate_registered(
-            _DECODER_REGISTRY[spec],
+            info,
             tie_policy=tie_policy,
         )
+        default_discretizer = info.default_discretizer
     elif ":" in spec:
         loaded = load_symbol(spec)
         obj = loaded() if isinstance(loaded, type) else loaded
+        default_discretizer = "threshold"
     else:
         raise ValueError(
             f"Unknown decoder {spec!r}; registered decoders: "
@@ -142,7 +153,7 @@ def resolve_decoder(
 
     if isinstance(obj, SoftDecoder) and not isinstance(obj, Decoder):
         disc = make_discretizer(
-            discretizer or "threshold",
+            discretizer or default_discretizer,
             threshold=threshold,
             tie_policy=tie_policy,
             n_samples=n_samples,
@@ -194,6 +205,29 @@ register_decoder(
     requires_trajectory=True,
     description="Soft decoder computing tail-mean true / (true + false) count ratios.",
     factory=TailMeanRatioSoftDecoder,
+)
+register_decoder(
+    name="final_argmax",
+    kind="hard",
+    requires_trajectory=False,
+    description="Hard decoder taking argmax over final categorical class counts.",
+    factory=lambda: FinalArgmaxDecoder(),
+)
+register_decoder(
+    name="final_categorical_ratio",
+    kind="soft",
+    requires_trajectory=False,
+    description="Soft decoder normalizing final categorical class species counts.",
+    factory=FinalCategoricalRatioSoftDecoder,
+    default_discretizer="argmax",
+)
+register_decoder(
+    name="tail_mean_categorical_ratio",
+    kind="soft",
+    requires_trajectory=True,
+    description="Soft decoder normalizing tail-mean categorical class species counts.",
+    factory=TailMeanCategoricalRatioSoftDecoder,
+    default_discretizer="argmax",
 )
 
 
