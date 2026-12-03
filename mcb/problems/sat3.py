@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,17 +17,13 @@ from .base import (
     DualRailReadout,
     Problem,
     ProblemInstance,
+    _validate_instance_id,
+    _validate_int_ge,
+    _validate_n_instances,
+    _validate_positive_float,
+    _validate_seed,
     validate_dual_rail_readout,
 )
-
-
-def _validate_n_vars(n_vars: int) -> int:
-    if isinstance(n_vars, bool) or not isinstance(n_vars, (int, np.integer)):
-        raise TypeError(f"n_vars must be an integer >= 3, got {type(n_vars).__name__}")
-    val = int(n_vars)
-    if val < 3:
-        raise ValueError(f"n_vars must be >= 3, got {val}")
-    return val
 
 
 @dataclass(frozen=True)
@@ -40,7 +35,8 @@ class SAT3Instance(ProblemInstance):
     clauses: np.ndarray
 
     def __post_init__(self) -> None:
-        n_vars = _validate_n_vars(self.n_vars)
+        object.__setattr__(self, "instance_id", _validate_instance_id(self.instance_id))
+        n_vars = _validate_int_ge(self.n_vars, min_value=3, name="n_vars")
         object.__setattr__(self, "n_vars", n_vars)
 
         raw = np.asarray(self.clauses)
@@ -265,15 +261,10 @@ def generate_random_3sat_instance(
     instance_id: str,
 ) -> SAT3Instance:
     """Generate a uniform random 3-SAT instance F_3(n_vars, round(alpha * n_vars))."""
-    n_vars_int = _validate_n_vars(n_vars)
-    if (
-        isinstance(alpha, bool)
-        or not isinstance(alpha, (int, float, np.integer, np.floating))
-        or not (math.isfinite(float(alpha)) and float(alpha) > 0.0)
-    ):
-        raise ValueError(f"alpha must be finite and > 0, got {alpha!r}")
+    n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
+    alpha_val = _validate_positive_float(alpha, name="alpha")
 
-    n_clauses = max(1, round(float(alpha) * n_vars_int))
+    n_clauses = max(1, round(alpha_val * n_vars_int))
     clauses = np.empty((n_clauses, 3), dtype=np.int32)
     sign_choices = np.array([-1, 1], dtype=np.int32)
     for i in range(n_clauses):
@@ -292,36 +283,33 @@ def generate_random_3sat_suite(
     name: str | None = None,
 ) -> BenchmarkSuite[SAT3Instance]:
     """Generate a deterministic BenchmarkSuite of uniform random 3-SAT instances."""
-    if isinstance(n_instances, bool) or not isinstance(n_instances, (int, np.integer)):
-        raise TypeError(
-            f"n_instances must be an integer >= 1, got {type(n_instances).__name__}"
-        )
-    n_instances_int = int(n_instances)
-    if n_instances_int < 1:
-        raise ValueError(f"n_instances must be >= 1, got {n_instances_int}")
+    n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
+    alpha_val = _validate_positive_float(alpha, name="alpha")
+    n_instances_int = _validate_n_instances(n_instances)
+    seed_int = _validate_seed(seed)
 
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(seed_int)
     instances = tuple(
         generate_random_3sat_instance(
-            n_vars=n_vars,
-            alpha=alpha,
+            n_vars=n_vars_int,
+            alpha=alpha_val,
             rng=rng,
             instance_id=f"sat3_{idx:04d}",
         )
         for idx in range(n_instances_int)
     )
     suite_name = (
-        name if name is not None else f"random_3sat_n{int(n_vars)}_a{float(alpha):g}"
+        name if name is not None else f"random_3sat_n{n_vars_int}_a{alpha_val:g}"
     )
     return BenchmarkSuite(
         name=suite_name,
         problem_name=SAT3Problem.name,
         instances=instances,
         metadata={
-            "n_vars": int(n_vars),
-            "alpha": float(alpha),
+            "n_vars": n_vars_int,
+            "alpha": alpha_val,
             "n_instances": n_instances_int,
-            "seed": int(seed),
+            "seed": seed_int,
         },
     )
 

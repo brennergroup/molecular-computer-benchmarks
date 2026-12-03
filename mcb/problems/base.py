@@ -272,7 +272,14 @@ class BenchmarkSuite[InstanceT]:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
-def validate_int_ge(value: Any, *, min_value: int, name: str) -> int:
+def _validate_instance_id(instance_id: Any) -> str:
+    """Validate that ``instance_id`` is a non-empty string."""
+    if not isinstance(instance_id, str) or not instance_id.strip():
+        raise ValueError(f"instance_id must be a non-empty string, got {instance_id!r}")
+    return instance_id
+
+
+def _validate_int_ge(value: Any, *, min_value: int, name: str) -> int:
     """Validate that ``value`` is a non-boolean integer ``>= min_value``."""
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
         raise TypeError(
@@ -284,7 +291,18 @@ def validate_int_ge(value: Any, *, min_value: int, name: str) -> int:
     return val
 
 
-def validate_edge_prob(edge_prob: Any) -> float:
+def _validate_positive_float(value: Any, *, name: str) -> float:
+    """Validate that ``value`` is a finite real number ``> 0.0``."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float, np.integer, np.floating))
+        or not (math.isfinite(float(value)) and float(value) > 0.0)
+    ):
+        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
+    return float(value)
+
+
+def _validate_edge_prob(edge_prob: Any) -> float:
     """Validate that ``edge_prob`` is a finite probability in ``[0.0, 1.0]``."""
     if isinstance(edge_prob, bool) or not isinstance(
         edge_prob, (int, float, np.integer, np.floating)
@@ -300,12 +318,19 @@ def validate_edge_prob(edge_prob: Any) -> float:
     return val
 
 
-def validate_n_instances(n_instances: Any) -> int:
+def _validate_n_instances(n_instances: Any) -> int:
     """Validate that ``n_instances`` is an integer ``>= 1``."""
-    return validate_int_ge(n_instances, min_value=1, name="n_instances")
+    return _validate_int_ge(n_instances, min_value=1, name="n_instances")
 
 
-def validate_undirected_edges(edges: Any, n_vars: int) -> np.ndarray:
+def _validate_seed(seed: Any) -> int:
+    """Validate that ``seed`` is a non-boolean integer."""
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
+        raise TypeError(f"seed must be an integer, got {type(seed).__name__}")
+    return int(seed)
+
+
+def _validate_undirected_edges(edges: Any, n_vars: int) -> np.ndarray:
     """Validate and canonicalize an undirected graph edge list to read-only ``int32``.
 
     Each edge ``(u, v)`` is validated in ``int64`` to satisfy ``0 <= u, v < n_vars``
@@ -341,9 +366,5 @@ __all__ = [
     "ProblemInstance",
     "ReadoutSpec",
     "validate_dual_rail_readout",
-    "validate_edge_prob",
-    "validate_int_ge",
-    "validate_n_instances",
     "validate_one_hot_readout",
-    "validate_undirected_edges",
 ]

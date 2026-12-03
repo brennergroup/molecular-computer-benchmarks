@@ -84,6 +84,21 @@ def _require_int_field(
     return val
 
 
+def _require_str_field(
+    item: dict[str, Any], key: str, path: str | Path, idx: int
+) -> str:
+    val = item[key]
+    if not isinstance(val, str):
+        raise TypeError(
+            f"Suite file {path} instances[{idx}].{key} must be a string, got {val!r}"
+        )
+    if not val.strip():
+        raise ValueError(
+            f"Suite file {path} instances[{idx}].{key} must be a non-empty string"
+        )
+    return val
+
+
 def _require_list_field(
     item: dict[str, Any], key: str, path: str | Path, idx: int
 ) -> list[Any]:
@@ -105,6 +120,7 @@ def _deserialize_sat3_instance(
     item: dict[str, Any], path: str | Path, idx: int
 ) -> SAT3Instance:
     _require_keys(item, ("instance_id", "n_vars", "clauses"), path, idx)
+    instance_id = _require_str_field(item, "instance_id", path, idx)
     n_vars_val = _require_int_field(item, "n_vars", path, idx)
     raw_clauses = _require_list_field(item, "clauses", path, idx)
     clauses = (
@@ -113,7 +129,7 @@ def _deserialize_sat3_instance(
         else np.empty((0, 3), dtype=np.int32)
     )
     return SAT3Instance(
-        instance_id=str(item["instance_id"]),
+        instance_id=instance_id,
         n_vars=n_vars_val,
         clauses=clauses,
     )
@@ -132,6 +148,7 @@ def _deserialize_xorsat3_instance(
     item: dict[str, Any], path: str | Path, idx: int
 ) -> XORSAT3Instance:
     _require_keys(item, ("instance_id", "n_vars", "clauses", "rhs"), path, idx)
+    instance_id = _require_str_field(item, "instance_id", path, idx)
     n_vars_val = _require_int_field(item, "n_vars", path, idx)
     raw_clauses = _require_list_field(item, "clauses", path, idx)
     raw_rhs = _require_list_field(item, "rhs", path, idx)
@@ -142,7 +159,7 @@ def _deserialize_xorsat3_instance(
     )
     rhs = np.asarray(raw_rhs) if len(raw_rhs) > 0 else np.empty((0,), dtype=np.int32)
     return XORSAT3Instance(
-        instance_id=str(item["instance_id"]),
+        instance_id=instance_id,
         n_vars=n_vars_val,
         clauses=clauses,
         rhs=rhs,
@@ -163,6 +180,7 @@ def _deserialize_maxcut_instance(
     item: dict[str, Any], path: str | Path, idx: int
 ) -> MaxCutInstance:
     _require_keys(item, ("instance_id", "n_vars", "edges"), path, idx)
+    instance_id = _require_str_field(item, "instance_id", path, idx)
     n_vars_val = _require_int_field(item, "n_vars", path, idx)
     raw_edges = _require_list_field(item, "edges", path, idx)
     edges = (
@@ -184,7 +202,7 @@ def _deserialize_maxcut_instance(
             f"Suite file {path} instances[{idx}].weights must be a list or null"
         )
     return MaxCutInstance(
-        instance_id=str(item["instance_id"]),
+        instance_id=instance_id,
         n_vars=n_vars_val,
         edges=edges,
         weights=weights,
@@ -207,6 +225,7 @@ def _deserialize_graph_coloring_instance(
     item: dict[str, Any], path: str | Path, idx: int
 ) -> GraphColoringInstance:
     _require_keys(item, ("instance_id", "n_vars", "n_colors", "edges"), path, idx)
+    instance_id = _require_str_field(item, "instance_id", path, idx)
     n_vars_val = _require_int_field(item, "n_vars", path, idx)
     n_colors_val = _require_int_field(item, "n_colors", path, idx)
     raw_edges = _require_list_field(item, "edges", path, idx)
@@ -216,7 +235,7 @@ def _deserialize_graph_coloring_instance(
         else np.empty((0, 2), dtype=np.int32)
     )
     return GraphColoringInstance(
-        instance_id=str(item["instance_id"]),
+        instance_id=instance_id,
         n_vars=n_vars_val,
         n_colors=n_colors_val,
         edges=edges,
@@ -251,6 +270,8 @@ _INSTANCE_CODECS: dict[str, _CodecEntry] = {
 
 def save_suite(suite: BenchmarkSuite[Any], path: str | Path) -> Path:
     """Serialize a ``BenchmarkSuite`` for any built-in problem to JSON."""
+    if not isinstance(suite, BenchmarkSuite):
+        raise TypeError(f"Expected a BenchmarkSuite, got {type(suite).__name__}")
     codec = _INSTANCE_CODECS.get(suite.problem_name)
     if codec is None:
         raise ValueError(
@@ -294,7 +315,18 @@ def load_suite(path: str | Path) -> BenchmarkSuite[Any]:
                 f"Suite file {path} is missing required key {required_key!r}"
             )
 
-    problem_name = str(data["problem_name"])
+    raw_name = data["name"]
+    if not isinstance(raw_name, str):
+        raise TypeError(
+            f"Suite file {path} 'name' must be a string, got {type(raw_name).__name__}"
+        )
+    raw_problem_name = data["problem_name"]
+    if not isinstance(raw_problem_name, str):
+        raise TypeError(
+            f"Suite file {path} 'problem_name' must be a string, "
+            f"got {type(raw_problem_name).__name__}"
+        )
+    problem_name = raw_problem_name
     codec = _INSTANCE_CODECS.get(problem_name)
     if codec is None:
         raise ValueError(
@@ -324,7 +356,7 @@ def load_suite(path: str | Path) -> BenchmarkSuite[Any]:
         )
 
     return BenchmarkSuite(
-        name=str(data["name"]),
+        name=raw_name,
         problem_name=problem_name,
         instances=tuple(instances),
         metadata=dict(metadata),

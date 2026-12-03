@@ -12,11 +12,7 @@ from .base import (
     ProblemInstance,
     ReadoutSpec,
     validate_dual_rail_readout,
-    validate_edge_prob,
-    validate_int_ge,
-    validate_n_instances,
     validate_one_hot_readout,
-    validate_undirected_edges,
 )
 from .graph_coloring import (
     GraphColoringInstance,
@@ -73,9 +69,5 @@ __all__ = [
     "generate_random_maxcut_instance",
     "generate_random_maxcut_suite",
     "validate_dual_rail_readout",
-    "validate_edge_prob",
-    "validate_int_ge",
-    "validate_n_instances",
     "validate_one_hot_readout",
-    "validate_undirected_edges",
 ]

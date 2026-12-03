@@ -5,10 +5,8 @@ from __future__ import annotations
 import jax
 import numpy as np
 import pytest
-import stochastix as stx
 
 import mcb
-from mcb.problems.base import DualRailReadout
 from mcb.problems.maxcut import (
     MaxCutInstance,
     MaxCutProblem,
@@ -16,31 +14,8 @@ from mcb.problems.maxcut import (
     generate_random_maxcut_instance,
     generate_random_maxcut_suite,
 )
-from mcb.submissions.base import Submission
-from mcb.types import MolecularSystem, SimConfig
-
-
-class _ToyMaxCutCompiler(Submission[MaxCutInstance, DualRailReadout]):
-    name: str = "toy_maxcut"
-
-    def build(self, instance: MaxCutInstance) -> MolecularSystem[DualRailReadout]:
-        pairs = tuple((f"x{i}_T", f"x{i}_F") for i in range(instance.n_vars))
-        reactions = []
-        x0: dict[str, float] = {}
-        for t_name, f_name in pairs:
-            reactions.append(
-                stx.Reaction(f"{f_name} -> {t_name}", stx.kinetics.MassAction(k=1.0))
-            )
-            reactions.append(
-                stx.Reaction(f"{t_name} -> {f_name}", stx.kinetics.MassAction(k=1.0))
-            )
-            x0[t_name] = 5.0
-            x0[f_name] = 5.0
-        return MolecularSystem(
-            network=stx.ReactionNetwork(reactions),
-            x0=x0,
-            readout=DualRailReadout(var_species=pairs),
-        )
+from mcb.types import SimConfig
+from tests.fixtures_submissions import ToyMassActionDualRailCompiler
 
 
 class TestMaxCutInstanceAndExactSolver:
@@ -91,6 +66,20 @@ class TestMaxCutInstanceAndExactSolver:
                 3,
                 np.array([[0, 1]], dtype=np.int32),
                 optimal_cut=5.0,
+            )
+        with pytest.raises(ValueError, match="optimal_cut"):
+            MaxCutInstance(
+                "zero_opt_nonempty",
+                3,
+                np.array([[0, 1]], dtype=np.int32),
+                optimal_cut=0.0,
+            )
+        with pytest.raises(ValueError, match="optimal_cut"):
+            MaxCutInstance(
+                "nonzero_opt_empty",
+                3,
+                np.empty((0, 2), dtype=np.int32),
+                optimal_cut=1.0,
             )
         with pytest.raises(ValueError, match="compute_optimal=False"):
             exact_max_cut_value(21, np.array([[0, 1]], dtype=np.int32))
@@ -183,12 +172,25 @@ class TestMaxCutProblemEvaluation:
         assert np.array_equal(zero_res.is_solved, np.array([True, True]))
         assert np.allclose(zero_res.score, np.array([1.0, 1.0]))
 
+        # Large weights preserve float32 optimal_cut solving & clipped cut_fraction <= 1.0
+        big_weights = np.array([1e6, 1e6, 1e6], dtype=np.float32)
+        big_opt = exact_max_cut_value(3, edges, big_weights)
+        big_inst = MaxCutInstance(
+            "mc_big", 3, edges, weights=big_weights, optimal_cut=big_opt
+        )
+        big_res = problem.evaluate_batch(
+            big_inst, np.array([[False, False, True]], dtype=bool)
+        )
+        assert bool(big_res.is_solved[0]) is True
+        assert float(big_res.score[0]) <= 1.0
+        assert float(big_res.extra["cut_fraction"][0]) <= 1.0
+
     def test_end_to_end_evaluate_submission(self) -> None:
         suite = generate_random_maxcut_suite(
             n_vars=4, edge_prob=0.6, n_instances=2, seed=0
         )
         report = mcb.evaluate_submission(
-            submission=_ToyMaxCutCompiler(),
+            submission=ToyMassActionDualRailCompiler(),
             problem=MaxCutProblem(),
             suite=suite,
             decoder=mcb.FinalMajorityDecoder(),

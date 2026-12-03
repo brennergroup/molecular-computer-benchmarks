@@ -712,3 +712,29 @@ class TestRNGIndependenceAndSerialization:
             load_suite(unknown_json)
         with pytest.raises(ValueError, match="Expected problem_name='3sat'"):
             load_sat3_suite(xor_path)
+        with pytest.raises(TypeError, match="BenchmarkSuite"):
+            save_suite("not_a_suite", tmp_path / "bad.json")  # type: ignore[arg-type]
+
+        bad_name_json = tmp_path / "bad_name.json"
+        bad_name_json.write_text(
+            '{"name": 123, "problem_name": "3sat", "instances": []}',
+            encoding="utf-8",
+        )
+        with pytest.raises(TypeError, match="'name' must be a string"):
+            load_suite(bad_name_json)
+
+        bad_prob_json = tmp_path / "bad_prob.json"
+        bad_prob_json.write_text(
+            '{"name": "ok", "problem_name": 42, "instances": []}',
+            encoding="utf-8",
+        )
+        with pytest.raises(TypeError, match="'problem_name' must be a string"):
+            load_suite(bad_prob_json)
+
+        bad_inst_id_json = tmp_path / "bad_inst_id.json"
+        bad_inst_id_json.write_text(
+            '{"name": "ok", "problem_name": "3sat", "instances": [{"instance_id": 7, "n_vars": 3, "clauses": []}]}',
+            encoding="utf-8",
+        )
+        with pytest.raises(TypeError, match="instance_id must be a string"):
+            load_suite(bad_inst_id_json)

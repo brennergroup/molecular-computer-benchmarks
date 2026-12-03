@@ -93,14 +93,15 @@ def make_discretizer(
     name: str,
     *,
     threshold: float = 0.5,
-    tie_policy: str = "false",
+    tie_policy: str | None = None,
     n_samples: int = 1,
 ) -> Discretizer[Any]:
     """Construct a built-in Discretizer by name."""
     if name == "threshold":
+        resolved_tie = "false" if tie_policy is None else tie_policy
         return ThresholdDiscretizer(
             threshold=threshold,
-            tie_policy=validate_tie_policy(tie_policy),
+            tie_policy=validate_tie_policy(resolved_tie),
         )
     if name in ("sample", "bernoulli"):
         return BernoulliSampler(n_samples=n_samples)
@@ -114,14 +115,15 @@ def make_discretizer(
     )
 
 
-def _instantiate_registered(info: DecoderInfo, *, tie_policy: str) -> Any:
-    sig = inspect.signature(info.factory)
-    params = sig.parameters
-    accepts_kwargs = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-    )
-    if "tie_policy" in params or accepts_kwargs:
-        return info.factory(tie_policy=validate_tie_policy(tie_policy))
+def _instantiate_registered(info: DecoderInfo, *, tie_policy: str | None) -> Any:
+    if tie_policy is not None:
+        sig = inspect.signature(info.factory)
+        params = sig.parameters
+        accepts_kwargs = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        if "tie_policy" in params or accepts_kwargs:
+            return info.factory(tie_policy=tie_policy)
     return info.factory()
 
 
@@ -130,7 +132,7 @@ def resolve_decoder(
     discretizer: str | None = None,
     *,
     threshold: float = 0.5,
-    tie_policy: str = "false",
+    tie_policy: str | None = None,
     n_samples: int = 1,
 ) -> Decoder[Any, Any]:
     """Resolve a built-in decoder name or ``module/path:symbol`` into a hard Decoder."""
@@ -211,7 +213,7 @@ register_decoder(
     kind="hard",
     requires_trajectory=False,
     description="Hard decoder taking argmax over final categorical class counts.",
-    factory=lambda: FinalArgmaxDecoder(),
+    factory=FinalArgmaxDecoder,
 )
 register_decoder(
     name="final_categorical_ratio",

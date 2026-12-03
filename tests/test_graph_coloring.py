@@ -5,7 +5,6 @@ from __future__ import annotations
 import jax
 import numpy as np
 import pytest
-import stochastix as stx
 
 import mcb
 from mcb.decoding.categorical import (
@@ -20,33 +19,8 @@ from mcb.problems.graph_coloring import (
     generate_random_graph_coloring_instance,
     generate_random_graph_coloring_suite,
 )
-from mcb.submissions.base import Submission
-from mcb.types import MolecularSystem, SimConfig
-
-
-class _ToyColoringCompiler(Submission[GraphColoringInstance, OneHotReadout]):
-    name: str = "toy_coloring"
-
-    def build(self, instance: GraphColoringInstance) -> MolecularSystem[OneHotReadout]:
-        groups = tuple(
-            tuple(f"v{i}_c{c}" for c in range(instance.n_colors))
-            for i in range(instance.n_vars)
-        )
-        reactions = []
-        x0: dict[str, float] = {}
-        for group in groups:
-            for c_idx in range(instance.n_colors):
-                src = group[c_idx]
-                dst = group[(c_idx + 1) % instance.n_colors]
-                reactions.append(
-                    stx.Reaction(f"{src} -> {dst}", stx.kinetics.MassAction(k=1.0))
-                )
-                x0[src] = 4.0
-        return MolecularSystem(
-            network=stx.ReactionNetwork(reactions),
-            x0=x0,
-            readout=OneHotReadout(var_species=groups),
-        )
+from mcb.types import SimConfig
+from tests.fixtures_submissions import ToyMassActionColoringCompiler
 
 
 class TestGraphColoringGeneratorAndInstance:
@@ -101,6 +75,12 @@ class TestGraphColoringGeneratorAndInstance:
             GraphColoringInstance(
                 "loop", n_vars=3, n_colors=3, edges=np.array([[0, 0]], dtype=np.int32)
             )
+        with pytest.raises(ValueError, match="instance_id"):
+            GraphColoringInstance(
+                "", n_vars=3, n_colors=3, edges=np.empty((0, 2), dtype=np.int32)
+            )
+        with pytest.raises(TypeError, match="seed"):
+            generate_random_graph_coloring_suite(n_vars=4, seed=True)  # type: ignore[arg-type]
 
 
 class TestGraphColoringProblemEvaluation:
@@ -160,7 +140,7 @@ class TestGraphColoringProblemEvaluation:
         inst = GraphColoringInstance(
             "ro_check", 2, 3, np.array([[0, 1]], dtype=np.int32)
         )
-        sys_ok = _ToyColoringCompiler().build(inst)
+        sys_ok = ToyMassActionColoringCompiler().build(inst)
         problem = GraphColoringProblem()
         problem.validate_readout(sys_ok.readout, sys_ok.network, inst)
 
@@ -186,7 +166,7 @@ class TestGraphColoringProblemEvaluation:
             n_vars=4, n_colors=3, edge_prob=0.5, n_instances=2, seed=0
         )
         reports = mcb.evaluate_submission(
-            submission=_ToyColoringCompiler(),
+            submission=ToyMassActionColoringCompiler(),
             problem=GraphColoringProblem(),
             suite=suite,
             decoder={

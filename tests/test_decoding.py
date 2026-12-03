@@ -471,6 +471,18 @@ class CustomSoftDecoder(SoftDecoder):
         hard = resolve_decoder("final_argmax")
         assert isinstance(hard, FinalArgmaxDecoder)
         assert hard.name == "final_argmax"
+        assert hard.tie_policy == "first"
+
+        hard_rand = resolve_decoder("final_argmax", tie_policy="random")
+        assert isinstance(hard_rand, FinalArgmaxDecoder)
+        assert hard_rand.tie_policy == "random"
+
+        hard_inv = resolve_decoder("final_argmax", tie_policy="invalid")
+        assert isinstance(hard_inv, FinalArgmaxDecoder)
+        assert hard_inv.tie_policy == "invalid"
+
+        with pytest.raises(ValueError, match="Invalid tie_policy"):
+            resolve_decoder("final_argmax", tie_policy="false")
 
         soft_final = resolve_decoder("final_categorical_ratio")
         assert isinstance(soft_final, SoftToHardDecoder)

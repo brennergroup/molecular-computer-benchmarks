@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,9 +17,12 @@ from .base import (
     DualRailReadout,
     Problem,
     ProblemInstance,
+    _validate_instance_id,
+    _validate_int_ge,
+    _validate_n_instances,
+    _validate_positive_float,
+    _validate_seed,
     validate_dual_rail_readout,
-    validate_int_ge,
-    validate_n_instances,
 )
 
 
@@ -34,7 +36,8 @@ class XORSAT3Instance(ProblemInstance):
     rhs: np.ndarray
 
     def __post_init__(self) -> None:
-        n_vars = validate_int_ge(self.n_vars, min_value=3, name="n_vars")
+        object.__setattr__(self, "instance_id", _validate_instance_id(self.instance_id))
+        n_vars = _validate_int_ge(self.n_vars, min_value=3, name="n_vars")
         object.__setattr__(self, "n_vars", n_vars)
 
         raw_clauses = np.asarray(self.clauses)
@@ -181,17 +184,12 @@ def generate_random_3xorsat_instance(
     planted: bool = True,
 ) -> XORSAT3Instance:
     """Generate a uniform random 3-XORSAT instance (optionally planted)."""
-    n_vars_int = validate_int_ge(n_vars, min_value=3, name="n_vars")
-    if (
-        isinstance(alpha, bool)
-        or not isinstance(alpha, (int, float, np.integer, np.floating))
-        or not (math.isfinite(float(alpha)) and float(alpha) > 0.0)
-    ):
-        raise ValueError(f"alpha must be finite and > 0, got {alpha!r}")
+    n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
+    alpha_val = _validate_positive_float(alpha, name="alpha")
     if not isinstance(planted, bool):
         raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
-    n_clauses = max(1, round(float(alpha) * n_vars_int))
+    n_clauses = max(1, round(alpha_val * n_vars_int))
     clauses = np.empty((n_clauses, 3), dtype=np.int32)
     for i in range(n_clauses):
         clauses[i] = rng.choice(n_vars_int, size=3, replace=False).astype(np.int32)
@@ -222,15 +220,18 @@ def generate_random_3xorsat_suite(
     name: str | None = None,
 ) -> BenchmarkSuite[XORSAT3Instance]:
     """Generate a deterministic BenchmarkSuite of random 3-XORSAT instances."""
-    n_instances_int = validate_n_instances(n_instances)
+    n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
+    alpha_val = _validate_positive_float(alpha, name="alpha")
+    n_instances_int = _validate_n_instances(n_instances)
+    seed_int = _validate_seed(seed)
     if not isinstance(planted, bool):
         raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(seed_int)
     instances = tuple(
         generate_random_3xorsat_instance(
-            n_vars=n_vars,
-            alpha=alpha,
+            n_vars=n_vars_int,
+            alpha=alpha_val,
             rng=rng,
             instance_id=f"xorsat3_{idx:04d}",
             planted=planted,
@@ -241,17 +242,17 @@ def generate_random_3xorsat_suite(
     suite_name = (
         name
         if name is not None
-        else f"random_3xorsat_n{int(n_vars)}_a{float(alpha):g}_{suffix}"
+        else f"random_3xorsat_n{n_vars_int}_a{alpha_val:g}_{suffix}"
     )
     return BenchmarkSuite(
         name=suite_name,
         problem_name=XORSAT3Problem.name,
         instances=instances,
         metadata={
-            "n_vars": int(n_vars),
-            "alpha": float(alpha),
+            "n_vars": n_vars_int,
+            "alpha": alpha_val,
             "n_instances": n_instances_int,
-            "seed": int(seed),
+            "seed": seed_int,
             "planted": planted,
         },
     )

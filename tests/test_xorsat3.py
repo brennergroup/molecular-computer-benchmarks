@@ -5,41 +5,16 @@ from __future__ import annotations
 import jax
 import numpy as np
 import pytest
-import stochastix as stx
 
 import mcb
-from mcb.problems.base import DualRailReadout
 from mcb.problems.xorsat3 import (
     XORSAT3Instance,
     XORSAT3Problem,
     generate_random_3xorsat_instance,
     generate_random_3xorsat_suite,
 )
-from mcb.submissions.base import Submission
-from mcb.types import MolecularSystem, SimConfig
-
-
-class _ToyXORSATCompiler(Submission[XORSAT3Instance, DualRailReadout]):
-    name: str = "toy_xorsat"
-
-    def build(self, instance: XORSAT3Instance) -> MolecularSystem[DualRailReadout]:
-        pairs = tuple((f"x{i}_T", f"x{i}_F") for i in range(instance.n_vars))
-        reactions = []
-        x0: dict[str, float] = {}
-        for t_name, f_name in pairs:
-            reactions.append(
-                stx.Reaction(f"{f_name} -> {t_name}", stx.kinetics.MassAction(k=1.0))
-            )
-            reactions.append(
-                stx.Reaction(f"{t_name} -> {f_name}", stx.kinetics.MassAction(k=1.0))
-            )
-            x0[t_name] = 5.0
-            x0[f_name] = 5.0
-        return MolecularSystem(
-            network=stx.ReactionNetwork(reactions),
-            x0=x0,
-            readout=DualRailReadout(var_species=pairs),
-        )
+from mcb.types import SimConfig
+from tests.fixtures_submissions import ToyMassActionDualRailCompiler
 
 
 class TestXORSAT3GeneratorAndInstance:
@@ -124,6 +99,11 @@ class TestXORSAT3GeneratorAndInstance:
                 clauses=valid_c,
                 rhs=np.array([2], dtype=np.int32),
             )
+        with pytest.raises(ValueError, match="instance_id"):
+            XORSAT3Instance("  ", n_vars=3, clauses=valid_c, rhs=valid_r)
+        with pytest.raises(TypeError, match="seed"):
+            generate_random_3xorsat_suite(n_vars=4, seed=True)  # type: ignore[arg-type]
+
         # Bool rhs normalizes cleanly
         bool_rhs_inst = XORSAT3Instance(
             "ok", n_vars=3, clauses=valid_c, rhs=np.array([True], dtype=bool)
@@ -187,7 +167,7 @@ class TestXORSAT3ProblemEvaluation:
             n_vars=4, alpha=1.0, n_instances=2, seed=0
         )
         report = mcb.evaluate_submission(
-            submission=_ToyXORSATCompiler(),
+            submission=ToyMassActionDualRailCompiler(),
             problem=XORSAT3Problem(),
             suite=suite,
             decoder=mcb.FinalMajorityDecoder(),

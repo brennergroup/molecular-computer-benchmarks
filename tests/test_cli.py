@@ -491,3 +491,65 @@ class TestCLIIntegration:
         gc_soft_dict = load_report_dict(gc_soft_rep)
         assert gc_soft_dict["decoder_name"] == "final_categorical_ratio+categorical"
         assert all(r["n_assignments"] == 6 for r in gc_soft_dict["instance_reports"])
+
+        # Infer --problem and default --decoder from --suite-file when omitted
+        gc_inferred_rep = tmp_path / "gc_inferred_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(gc_inferred_rep),
+            "--quiet",
+        )
+        assert rc == 0, err
+        gc_inferred_dict = load_report_dict(gc_inferred_rep)
+        assert gc_inferred_dict["problem_name"] == "graph_coloring"
+        assert gc_inferred_dict["decoder_name"] == "final_argmax"
+
+        # Categorical tie_policy works via CLI
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "--problem",
+            "graph_coloring",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+            "--decoder",
+            "final_argmax",
+            "--tie-policy",
+            "invalid",
+            "--n-replicates",
+            "2",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--quiet",
+        )
+        assert rc == 0, err
+
+        # Explicit --problem mismatch against --suite-file fails
+        rc_mismatch, _, err_mismatch = _run_mcb(
+            capsys,
+            "eval",
+            "--problem",
+            "3sat",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+        )
+        assert rc_mismatch != 0
+        assert "does not match" in err_mismatch

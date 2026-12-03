@@ -17,11 +17,13 @@ from .base import (
     OneHotReadout,
     Problem,
     ProblemInstance,
-    validate_edge_prob,
-    validate_int_ge,
-    validate_n_instances,
+    _validate_edge_prob,
+    _validate_instance_id,
+    _validate_int_ge,
+    _validate_n_instances,
+    _validate_seed,
+    _validate_undirected_edges,
     validate_one_hot_readout,
-    validate_undirected_edges,
 )
 
 
@@ -35,9 +37,10 @@ class GraphColoringInstance(ProblemInstance):
     edges: np.ndarray
 
     def __post_init__(self) -> None:
-        n_vars = validate_int_ge(self.n_vars, min_value=2, name="n_vars")
-        n_colors = validate_int_ge(self.n_colors, min_value=2, name="n_colors")
-        edges_arr = validate_undirected_edges(self.edges, n_vars)
+        object.__setattr__(self, "instance_id", _validate_instance_id(self.instance_id))
+        n_vars = _validate_int_ge(self.n_vars, min_value=2, name="n_vars")
+        n_colors = _validate_int_ge(self.n_colors, min_value=2, name="n_colors")
+        edges_arr = _validate_undirected_edges(self.edges, n_vars)
         object.__setattr__(self, "n_vars", n_vars)
         object.__setattr__(self, "n_colors", n_colors)
         object.__setattr__(self, "edges", edges_arr)
@@ -162,9 +165,9 @@ def generate_random_graph_coloring_instance(
     planted: bool = True,
 ) -> GraphColoringInstance:
     """Generate a random Graph k-Coloring instance (optionally planted)."""
-    n_vars_int = validate_int_ge(n_vars, min_value=2, name="n_vars")
-    n_colors_int = validate_int_ge(n_colors, min_value=2, name="n_colors")
-    p = validate_edge_prob(edge_prob)
+    n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
+    n_colors_int = _validate_int_ge(n_colors, min_value=2, name="n_colors")
+    p = _validate_edge_prob(edge_prob)
     if not isinstance(planted, bool):
         raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
@@ -202,16 +205,18 @@ def generate_random_graph_coloring_suite(
     name: str | None = None,
 ) -> BenchmarkSuite[GraphColoringInstance]:
     """Generate a deterministic BenchmarkSuite of random Graph k-Coloring instances."""
-    n_instances_int = validate_n_instances(n_instances)
-    n_colors_int = validate_int_ge(n_colors, min_value=2, name="n_colors")
-    p = validate_edge_prob(edge_prob)
+    n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
+    n_instances_int = _validate_n_instances(n_instances)
+    n_colors_int = _validate_int_ge(n_colors, min_value=2, name="n_colors")
+    p = _validate_edge_prob(edge_prob)
+    seed_int = _validate_seed(seed)
     if not isinstance(planted, bool):
         raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(seed_int)
     instances = tuple(
         generate_random_graph_coloring_instance(
-            n_vars=n_vars,
+            n_vars=n_vars_int,
             n_colors=n_colors_int,
             edge_prob=p,
             rng=rng,
@@ -224,18 +229,18 @@ def generate_random_graph_coloring_suite(
     suite_name = (
         name
         if name is not None
-        else f"random_{n_colors_int}col_n{int(n_vars)}_p{p:g}_{suffix}"
+        else f"random_{n_colors_int}col_n{n_vars_int}_p{p:g}_{suffix}"
     )
     return BenchmarkSuite(
         name=suite_name,
         problem_name=GraphColoringProblem.name,
         instances=instances,
         metadata={
-            "n_vars": int(n_vars),
+            "n_vars": n_vars_int,
             "n_colors": n_colors_int,
             "edge_prob": p,
             "n_instances": n_instances_int,
-            "seed": int(seed),
+            "seed": seed_int,
             "planted": planted,
         },
     )

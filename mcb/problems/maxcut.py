@@ -18,11 +18,13 @@ from .base import (
     DualRailReadout,
     Problem,
     ProblemInstance,
+    _validate_edge_prob,
+    _validate_instance_id,
+    _validate_int_ge,
+    _validate_n_instances,
+    _validate_seed,
+    _validate_undirected_edges,
     validate_dual_rail_readout,
-    validate_edge_prob,
-    validate_int_ge,
-    validate_n_instances,
-    validate_undirected_edges,
 )
 
 _MAX_EXACT_VARS = 20
@@ -68,10 +70,11 @@ class MaxCutInstance(ProblemInstance):
     optimal_cut: float | None = None
 
     def __post_init__(self) -> None:
-        n_vars = validate_int_ge(self.n_vars, min_value=2, name="n_vars")
+        object.__setattr__(self, "instance_id", _validate_instance_id(self.instance_id))
+        n_vars = _validate_int_ge(self.n_vars, min_value=2, name="n_vars")
         object.__setattr__(self, "n_vars", n_vars)
 
-        edges_arr = validate_undirected_edges(self.edges, n_vars)
+        edges_arr = _validate_undirected_edges(self.edges, n_vars)
         object.__setattr__(self, "edges", edges_arr)
 
         weights_arr = _validate_edge_weights(self.weights, edges_arr.shape[0])
@@ -86,9 +89,18 @@ class MaxCutInstance(ProblemInstance):
                 )
             opt = float(self.optimal_cut)
             total_w = float(np.sum(weights_arr.astype(np.float64)))
-            if not math.isfinite(opt) or opt < 0.0 or opt > total_w + 1e-4:
+            if not math.isfinite(opt):
                 raise ValueError(
-                    f"optimal_cut must be finite in [0.0, {total_w}], got {self.optimal_cut!r}"
+                    f"optimal_cut must be finite, got {self.optimal_cut!r}"
+                )
+            if edges_arr.shape[0] == 0:
+                if opt != 0.0:
+                    raise ValueError(
+                        f"optimal_cut must be 0.0 for an empty graph, got {self.optimal_cut!r}"
+                    )
+            elif opt <= 0.0 or opt > total_w + 1e-4:
+                raise ValueError(
+                    f"optimal_cut must be in (0.0, {total_w}], got {self.optimal_cut!r}"
                 )
             object.__setattr__(self, "optimal_cut", opt)
 
@@ -120,13 +132,13 @@ def exact_max_cut_value(
     weights: np.ndarray | None = None,
 ) -> float:
     """Compute the exact Max-Cut value via vectorized brute force for ``n_vars <= 20``."""
-    n_vars_int = validate_int_ge(n_vars, min_value=2, name="n_vars")
+    n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
     if n_vars_int > _MAX_EXACT_VARS:
         raise ValueError(
             f"exact_max_cut_value supports n_vars <= {_MAX_EXACT_VARS}, got {n_vars_int}; "
             "pass compute_optimal=False for larger graphs"
         )
-    edges_arr = validate_undirected_edges(edges, n_vars_int)
+    edges_arr = _validate_undirected_edges(edges, n_vars_int)
     weights_arr = _validate_edge_weights(weights, edges_arr.shape[0]).astype(np.float64)
     if edges_arr.shape[0] == 0:
         return 0.0
@@ -211,11 +223,12 @@ class MaxCutProblem(Problem[MaxCutInstance, jax.Array, DualRailReadout]):
 
         is_cut = arr[:, edges[:, 0]] != arr[:, edges[:, 1]]
         cut_value = jnp.sum(is_cut.astype(jnp.float32) * weights[None, :], axis=-1)
-        cut_fraction = cut_value / float(instance.total_weight)
+        cut_fraction = jnp.clip(cut_value / float(instance.total_weight), 0.0, 1.0)
 
         if instance.optimal_cut is not None:
             opt = float(instance.optimal_cut)
-            is_solved = cut_value >= (opt - 1e-5)
+            tol = 1e-5 * max(1.0, opt)
+            is_solved = cut_value >= (opt - tol)
             score = (
                 jnp.clip(cut_value / opt, 0.0, 1.0)
                 if opt > 0.0
@@ -245,8 +258,8 @@ def generate_random_maxcut_instance(
     compute_optimal: bool = True,
 ) -> MaxCutInstance:
     """Generate a random Erdős–Rényi Max-Cut instance (optionally weighted/solved)."""
-    n_vars_int = validate_int_ge(n_vars, min_value=2, name="n_vars")
-    p = validate_edge_prob(edge_prob)
+    n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
+    p = _validate_edge_prob(edge_prob)
     if not isinstance(weighted, bool):
         raise TypeError(f"weighted must be a bool, got {type(weighted).__name__}")
     if not isinstance(compute_optimal, bool):
@@ -285,13 +298,15 @@ def generate_random_maxcut_suite(
     name: str | None = None,
 ) -> BenchmarkSuite[MaxCutInstance]:
     """Generate a deterministic BenchmarkSuite of random Max-Cut instances."""
-    n_instances_int = validate_n_instances(n_instances)
-    p = validate_edge_prob(edge_prob)
-    rng = np.random.default_rng(seed)
+    n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
+    n_instances_int = _validate_n_instances(n_instances)
+    p = _validate_edge_prob(edge_prob)
+    seed_int = _validate_seed(seed)
+    rng = np.random.default_rng(seed_int)
 
     instances = tuple(
         generate_random_maxcut_instance(
-            n_vars=n_vars,
+            n_vars=n_vars_int,
             edge_prob=p,
             rng=rng,
             instance_id=f"maxcut_{idx:04d}",
@@ -302,19 +317,17 @@ def generate_random_maxcut_suite(
     )
     weight_tag = "weighted" if weighted else "unweighted"
     suite_name = (
-        name
-        if name is not None
-        else f"random_maxcut_n{int(n_vars)}_p{p:g}_{weight_tag}"
+        name if name is not None else f"random_maxcut_n{n_vars_int}_p{p:g}_{weight_tag}"
     )
     return BenchmarkSuite(
         name=suite_name,
         problem_name=MaxCutProblem.name,
         instances=instances,
         metadata={
-            "n_vars": int(n_vars),
+            "n_vars": n_vars_int,
             "edge_prob": p,
             "n_instances": n_instances_int,
-            "seed": int(seed),
+            "seed": seed_int,
             "weighted": weighted,
             "compute_optimal": compute_optimal,
         },
