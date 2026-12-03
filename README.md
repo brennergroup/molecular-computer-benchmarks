@@ -74,3 +74,21 @@ uv run mcb eval \
 - `uv run mcb generate-suite --n-vars 5 --alpha 3.0 --n-instances 5 --output suite.json` — save a frozen random 3-SAT suite JSON (use with `--suite-file suite.json`).
 - `uv run mcb validate --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler` — validate compiled CRNs without simulating.
 - See [`examples/README.md`](examples/README.md) and [`examples/run_quickstart.py`](examples/run_quickstart.py) for `MassAction`, custom `AbstractKinetics`, and custom decoder examples.
+
+## Implementing & Verifying Custom Components
+
+Subclass the `mcb` abstract base classes and verify them with the built-in contract helpers before running full benchmarks:
+
+- **Submissions:** subclass `mcb.CRNCompiler` (or wrap a callable with `mcb.FunctionCompiler(fn)`) and check with `mcb.check_compiler_contract(compiler)`.
+- **Decoders & Discretizers:** subclass `mcb.Decoder`, `mcb.SoftDecoder` (compose via `soft_dec.with_discretizer(disc)`), or `mcb.Discretizer` and check with `mcb.check_decoder_contract`, `mcb.check_soft_decoder_contract`, or `mcb.check_discretizer_contract`.
+- **Problems & Readouts:** subclass `mcb.Problem`, `mcb.ProblemInstance`, and `mcb.ReadoutSpec` (or `mcb.BinaryPairReadout`) and check with `mcb.check_problem_contract(problem, instance, system)`.
+
+```python
+import mcb
+from examples.chemical_walksat import ChemicalWalkSATCompiler
+from examples.custom_decoder import EnsembleMeanSoftDecoder, TailMajorityHardDecoder
+
+mcb.check_compiler_contract(ChemicalWalkSATCompiler())
+mcb.check_soft_decoder_contract(EnsembleMeanSoftDecoder())
+mcb.check_decoder_contract(TailMajorityHardDecoder())
+```

@@ -13,7 +13,7 @@ import stochastix as stx
 
 from mcb.types import BatchEvaluation
 
-from .base import BenchmarkSuite
+from .base import BenchmarkSuite, BinaryPairReadout, Problem, ProblemInstance
 
 
 def _validate_n_vars(n_vars: int) -> int:
@@ -26,7 +26,7 @@ def _validate_n_vars(n_vars: int) -> int:
 
 
 @dataclass(frozen=True)
-class SAT3Instance:
+class SAT3Instance(ProblemInstance):
     """Immutable 3-SAT problem instance with 1-based signed DIMACS clauses."""
 
     instance_id: str
@@ -176,7 +176,7 @@ class SAT3Instance:
 
 
 @dataclass(frozen=True)
-class SAT3Readout:
+class SAT3Readout(BinaryPairReadout):
     """Dual-rail readout mapping each variable to (true_species, false_species)."""
 
     var_species: tuple[tuple[str, str], ...]
@@ -209,7 +209,7 @@ class SAT3Readout:
         return x[..., true_idx], x[..., false_idx]
 
 
-class SAT3Problem:
+class SAT3Problem(Problem[SAT3Instance, jax.Array, SAT3Readout]):
     """3-SAT benchmark problem implementing readout validation and batch evaluation."""
 
     name: str = "3sat"

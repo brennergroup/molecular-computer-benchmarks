@@ -10,10 +10,11 @@ from __future__ import annotations
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
+from mcb.submissions.base import CRNCompiler
 from mcb.types import MolecularSystem
 
 
-class RandomWalkSATCompiler:
+class RandomWalkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Minimal reversible MassAction CRN performing unbiased random flips."""
 
     def __init__(

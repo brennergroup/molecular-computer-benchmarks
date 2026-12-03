@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from mcb.decoding.base import Decoder
 from mcb.decoding.binary import (
     FinalMajorityDecoder,
     FinalRatioSoftDecoder,
@@ -40,7 +41,7 @@ from tests.fixtures_submissions import (
 )
 
 
-class _EnsembleMeanDecoder:
+class _EnsembleMeanDecoder(Decoder[SAT3Readout, jax.Array]):
     """Custom ensemble decoder pooling across replicates (``replicate_ids=None``)."""
 
     name: str = "ensemble_mean"

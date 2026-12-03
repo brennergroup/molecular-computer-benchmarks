@@ -12,10 +12,11 @@ from __future__ import annotations
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
+from mcb.submissions.base import CRNCompiler
 from mcb.types import MolecularSystem
 
 
-class ChemicalWalkSATCompiler:
+class ChemicalWalkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Pure MassAction trimolecular chemical WalkSAT CRN compiler."""
 
     def __init__(

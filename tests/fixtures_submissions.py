@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
+from mcb.submissions.base import CRNCompiler
 from mcb.types import MolecularSystem
 
 
@@ -52,7 +53,7 @@ class SaturatingHillKinetics(stx.kinetics.AbstractKinetics):
         return self.propensity_fn(x, reactants, t=t, volume=volume)
 
 
-class ToyMassActionSATCompiler:
+class ToyMassActionSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Reversible MassAction ``x{i}_T <-> x{i}_F`` compiler with configurable bias."""
 
     def __init__(
@@ -98,7 +99,7 @@ class ToyMassActionSATCompiler:
         )
 
 
-class ToyCustomKineticsSATCompiler:
+class ToyCustomKineticsSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Toy 3-SAT compiler using custom ``SaturatingHillKinetics`` reactions."""
 
     def __init__(
@@ -142,7 +143,7 @@ class ToyCustomKineticsSATCompiler:
         )
 
 
-class DeadNetworkSATCompiler:
+class DeadNetworkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Zero-propensity network compiler producing zero-step trajectories (``t[:, -1] == 0.0``)."""
 
     def __init__(
@@ -184,7 +185,7 @@ class DeadNetworkSATCompiler:
         )
 
 
-class InvalidNegativeX0SATCompiler:
+class InvalidNegativeX0SATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Invalid submission producing negative initial counts for ``mcb validate`` failure tests."""
 
     name: str = "invalid_negative_x0"

@@ -150,6 +150,18 @@ def resolve_decoder(
         return SoftToHardDecoder(obj, disc)
 
     if isinstance(obj, Decoder):
+        dec_name = getattr(obj, "name", None)
+        if not isinstance(dec_name, str) or not dec_name.strip():
+            raise ValueError(
+                f"Decoder {spec!r} ({type(obj).__name__}) must define a "
+                f"non-empty string 'name', got {dec_name!r}"
+            )
+        req_traj = getattr(obj, "requires_trajectory", None)
+        if not isinstance(req_traj, bool):
+            raise TypeError(
+                f"Decoder {spec!r} ({type(obj).__name__}).requires_trajectory "
+                f"must be a bool, got {type(req_traj).__name__}"
+            )
         if discretizer is not None:
             raise ValueError(
                 f"Cannot combine a discretizer ({discretizer!r}) with hard decoder {spec!r}"
@@ -157,7 +169,7 @@ def resolve_decoder(
         return obj
 
     raise TypeError(
-        f"Resolved decoder {spec!r} ({type(obj).__name__}) must implement "
+        f"Resolved decoder {spec!r} ({type(obj).__name__}) must subclass "
         "Decoder or SoftDecoder"
     )
 

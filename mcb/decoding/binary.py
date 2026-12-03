@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import stochastix as stx
 
-from mcb.decoding.base import BinaryPairReadout
+from mcb.decoding.base import BinaryPairReadout, Decoder, SoftDecoder
 from mcb.decoding.discretizers import (
     TiePolicy,
     resolve_binary_ties,
@@ -54,7 +54,7 @@ def _safe_ratio(numerator: jax.Array, denominator: jax.Array) -> jax.Array:
     return jnp.where(denominator > 0.0, numerator / safe_den, 0.5)
 
 
-class FinalMajorityDecoder:
+class FinalMajorityDecoder(Decoder[BinaryPairReadout, jax.Array]):
     """Hard decoder comparing final true vs. false species counts per replicate."""
 
     def __init__(self, tie_policy: TiePolicy = "false") -> None:
@@ -89,7 +89,7 @@ class FinalMajorityDecoder:
         return f"FinalMajorityDecoder(tie_policy={self.tie_policy!r})"
 
 
-class FinalRatioSoftDecoder:
+class FinalRatioSoftDecoder(SoftDecoder[BinaryPairReadout]):
     """Soft decoder estimating probabilities from final ``x_T / (x_T + x_F)``."""
 
     def __init__(self) -> None:
@@ -115,7 +115,7 @@ class FinalRatioSoftDecoder:
         return "FinalRatioSoftDecoder()"
 
 
-class TailMeanRatioSoftDecoder:
+class TailMeanRatioSoftDecoder(SoftDecoder[BinaryPairReadout]):
     """Soft decoder computing ``mean(x_T) / (mean(x_T) + mean(x_F))`` over a tail grid."""
 
     def __init__(

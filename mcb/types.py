@@ -54,6 +54,14 @@ class SimConfig:
             raise ValueError(f"max_steps must be >= 1, got {self.max_steps!r}")
         if self.n_replicates < 1:
             raise ValueError(f"n_replicates must be >= 1, got {self.n_replicates!r}")
+        if not isinstance(self.save_trajectory, bool):
+            raise TypeError(
+                f"save_trajectory must be a bool, got {type(self.save_trajectory).__name__}"
+            )
+        if not isinstance(self.save_propensities, bool):
+            raise TypeError(
+                f"save_propensities must be a bool, got {type(self.save_propensities).__name__}"
+            )
         if self.replicate_batch_size is not None:
             if isinstance(self.replicate_batch_size, bool) or not isinstance(
                 self.replicate_batch_size, (int, np.integer)
@@ -80,6 +88,51 @@ class ValidationConfig:
     max_reactions: int | None = None
     max_total_molecules: float | None = None
     max_reaction_order: int | None = None
+
+    def __post_init__(self) -> None:
+        for flag_name, flag_val in (
+            ("allow_custom_kinetics", self.allow_custom_kinetics),
+            ("check_propensity_sanity", self.check_propensity_sanity),
+            ("require_integer_x0", self.require_integer_x0),
+        ):
+            if not isinstance(flag_val, bool):
+                raise TypeError(
+                    f"{flag_name} must be a bool, got {type(flag_val).__name__}"
+                )
+
+        for cap_name, cap_val, min_val in (
+            ("max_species", self.max_species, 1),
+            ("max_reactions", self.max_reactions, 1),
+            ("max_reaction_order", self.max_reaction_order, 0),
+        ):
+            if cap_val is not None:
+                if isinstance(cap_val, bool) or not isinstance(
+                    cap_val, (int, np.integer)
+                ):
+                    raise TypeError(
+                        f"{cap_name} must be an integer or None, "
+                        f"got {type(cap_val).__name__}"
+                    )
+                if cap_val < min_val:
+                    raise ValueError(
+                        f"{cap_name} must be None or >= {min_val}, got {cap_val!r}"
+                    )
+
+        if self.max_total_molecules is not None:
+            if isinstance(self.max_total_molecules, bool) or not isinstance(
+                self.max_total_molecules,
+                (int, float, np.integer, np.floating),
+            ):
+                raise TypeError(
+                    "max_total_molecules must be a real number or None, "
+                    f"got {type(self.max_total_molecules).__name__}"
+                )
+            max_mol = float(self.max_total_molecules)
+            if not (math.isfinite(max_mol) and max_mol >= 0.0):
+                raise ValueError(
+                    "max_total_molecules must be None, finite, and >= 0, "
+                    f"got {self.max_total_molecules!r}"
+                )
 
 
 @dataclass(frozen=True)

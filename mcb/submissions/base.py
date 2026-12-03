@@ -1,4 +1,4 @@
-"""Submission compiler protocol, function adapter, and dynamic symbol loader."""
+"""Submission compiler abstract base class, function adapter, and symbol loader."""
 
 from __future__ import annotations
 
@@ -6,28 +6,39 @@ import hashlib
 import importlib
 import importlib.util
 import sys
+from abc import ABC, abstractmethod
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol, TypeVar, runtime_checkable
+from typing import Any
 
 from mcb.types import MolecularSystem
 
-InstanceT = TypeVar("InstanceT")
-ReadoutSpecT = TypeVar("ReadoutSpecT")
 
+class CRNCompiler[InstanceT, ReadoutSpecT](ABC):
+    """Abstract base class for a submission compiling a problem instance into a CRN.
 
-@runtime_checkable
-class CRNCompiler(Protocol[InstanceT, ReadoutSpecT]):
-    """Protocol for a submission compiling a problem instance into a CRN system."""
+    Submission contract notes for subclasses:
+    - ``name`` must be a non-empty string identifying the submission in reports.
+    - :meth:`compile` must return a :class:`mcb.types.MolecularSystem` containing:
+      - ``network``: a non-empty ``stochastix.ReactionNetwork`` with finite
+        positive ``volume``.
+      - ``x0``: initial species state (``dict[str, float]`` matching
+        ``network.species`` or 1D array of length ``network.n_species``),
+        finite and non-negative. Reactant-consuming reactions must evaluate to
+        zero propensity when all counts are zero.
+      - ``readout``: a :class:`mcb.problems.base.ReadoutSpec` subclass valid
+        for the target :class:`mcb.problems.base.Problem` and ``network``.
+      - ``metadata``: optional dict (defaults to empty).
+    """
 
     name: str
 
+    @abstractmethod
     def compile(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
-        """Compile a problem instance into a MolecularSystem."""
-        ...
+        """Compile a problem instance into a :class:`mcb.types.MolecularSystem`."""
 
 
-class FunctionCompiler[InstanceT, ReadoutSpecT]:
+class FunctionCompiler[InstanceT, ReadoutSpecT](CRNCompiler[InstanceT, ReadoutSpecT]):
     """Adapter wrapping a callable ``(instance) -> MolecularSystem`` as a CRNCompiler."""
 
     def __init__(
@@ -39,12 +50,17 @@ class FunctionCompiler[InstanceT, ReadoutSpecT]:
             raise TypeError(
                 f"Expected a callable compiler function, got {type(fn).__name__}"
             )
-        self.fn = fn
-        self.name: str = (
+        resolved_name = (
             str(name)
             if name is not None
             else getattr(fn, "__name__", type(fn).__name__)
         )
+        if not resolved_name.strip():
+            raise ValueError(
+                f"FunctionCompiler name must be a non-empty string, got {resolved_name!r}"
+            )
+        self.fn = fn
+        self.name: str = resolved_name
 
     def compile(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
         """Invoke the wrapped callable to compile the instance."""
@@ -94,11 +110,17 @@ def load_symbol(spec: str) -> Any:
 
 
 def load_compiler(spec: str) -> CRNCompiler[Any, Any]:
-    """Load a CRNCompiler class, instance, or callable from a symbol spec."""
+    """Load a CRNCompiler subclass, instance, or callable from a symbol spec."""
     obj = load_symbol(spec)
     if isinstance(obj, type):
         obj = obj()
     if isinstance(obj, CRNCompiler):
+        compiler_name = getattr(obj, "name", None)
+        if not isinstance(compiler_name, str) or not compiler_name.strip():
+            raise ValueError(
+                f"CRNCompiler {spec!r} ({type(obj).__name__}) must define a "
+                f"non-empty string 'name', got {compiler_name!r}"
+            )
         return obj
     if callable(obj):
         return FunctionCompiler(
@@ -106,7 +128,8 @@ def load_compiler(spec: str) -> CRNCompiler[Any, Any]:
             name=getattr(obj, "__name__", type(obj).__name__),
         )
     raise TypeError(
-        f"Loaded object {spec!r} ({type(obj).__name__}) is neither a CRNCompiler nor callable"
+        f"Loaded object {spec!r} ({type(obj).__name__}) must subclass "
+        "CRNCompiler or be callable"
     )
 
 

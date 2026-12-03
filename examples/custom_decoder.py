@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import stochastix as stx
 
-from mcb.decoding.base import BinaryPairReadout
+from mcb.decoding.base import BinaryPairReadout, Decoder, SoftDecoder
 from mcb.decoding.discretizers import (
     TiePolicy,
     resolve_binary_ties,
@@ -18,7 +18,7 @@ from mcb.decoding.discretizers import (
 from mcb.types import DecodedBatch
 
 
-class EnsembleMeanSoftDecoder:
+class EnsembleMeanSoftDecoder(SoftDecoder[BinaryPairReadout]):
     """Pool final true-to-total ratios across all replicates into a 1D soft vector.
 
     Because the returned probabilities have shape ``(n_vars,)`` rather than
@@ -55,7 +55,7 @@ class EnsembleMeanSoftDecoder:
         return jnp.mean(per_rep_probs, axis=0)
 
 
-class TailMajorityHardDecoder:
+class TailMajorityHardDecoder(Decoder[BinaryPairReadout, jax.Array]):
     """Hard trajectory decoder comparing time-averaged ``x_T`` vs ``x_F`` over a tail window."""
 
     def __init__(

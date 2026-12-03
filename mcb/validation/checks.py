@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import stochastix as stx
 
-from mcb.problems.base import Problem, ProblemInstance
+from mcb.problems.base import Problem, ProblemInstance, ReadoutSpec
 from mcb.types import MolecularSystem, ValidationConfig
 
 
@@ -94,8 +94,22 @@ def validate_system(
     Returns the canonicalized initial state array of shape ``(n_species,)``.
     Raises ``ValidationError`` if any check fails.
     """
+    if not isinstance(problem, Problem):
+        raise TypeError(f"Expected a Problem subclass, got {type(problem).__name__}")
+    if not isinstance(instance, ProblemInstance):
+        raise TypeError(
+            f"Expected a ProblemInstance subclass, got {type(instance).__name__}"
+        )
+    if not isinstance(config, ValidationConfig):
+        raise TypeError(
+            f"Expected a ValidationConfig instance, got {type(config).__name__}"
+        )
     if not isinstance(system, MolecularSystem):
         raise ValidationError(f"Expected MolecularSystem, got {type(system).__name__}")
+    if not isinstance(system.readout, ReadoutSpec):
+        raise ValidationError(
+            f"Expected system.readout to subclass ReadoutSpec, got {type(system.readout).__name__}"
+        )
     network = system.network
     if not isinstance(network, stx.ReactionNetwork):
         raise ValidationError(

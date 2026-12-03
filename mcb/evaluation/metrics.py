@@ -48,6 +48,19 @@ def build_instance_report(
     eval_batch: BatchEvaluation,
 ) -> InstanceReport:
     """Build an ``InstanceReport`` from simulation statistics and batch evaluation."""
+    if not isinstance(instance, ProblemInstance):
+        raise TypeError(
+            f"Expected a ProblemInstance subclass, got {type(instance).__name__}"
+        )
+    if not isinstance(decoded, DecodedBatch):
+        raise TypeError(
+            f"Expected a DecodedBatch instance, got {type(decoded).__name__}"
+        )
+    if not isinstance(eval_batch, BatchEvaluation):
+        raise TypeError(
+            f"Expected a BatchEvaluation instance, got {type(eval_batch).__name__}"
+        )
+
     is_solved = jnp.asarray(eval_batch.is_solved, dtype=jnp.bool_)
     score = jnp.asarray(eval_batch.score, dtype=jnp.float32)
     if is_solved.ndim != 1 or score.shape != is_solved.shape:
@@ -57,6 +70,26 @@ def build_instance_report(
         )
 
     n_assignments = int(is_solved.shape[0])
+    if decoded.replicate_ids is not None:
+        rep_ids = jnp.asarray(decoded.replicate_ids)
+        if not jnp.issubdtype(rep_ids.dtype, jnp.integer):
+            raise TypeError(
+                f"decoded.replicate_ids must have an integer dtype, got {rep_ids.dtype}"
+            )
+        if rep_ids.shape != (n_assignments,):
+            raise ValueError(
+                f"decoded.replicate_ids must have shape {(n_assignments,)}, "
+                f"got {rep_ids.shape}"
+            )
+        if n_assignments > 0 and (
+            int(jnp.min(rep_ids)) < 0 or int(jnp.max(rep_ids)) >= sim_stats.n_replicates
+        ):
+            raise ValueError(
+                "decoded.replicate_ids entries must be in "
+                f"[0, {sim_stats.n_replicates}), got range "
+                f"[{int(jnp.min(rep_ids))}, {int(jnp.max(rep_ids))}]"
+            )
+
     if decoded.valid is None:
         valid = jnp.ones(n_assignments, dtype=jnp.bool_)
     else:
@@ -75,6 +108,12 @@ def build_instance_report(
         n_valid = 0
     else:
         n_valid = int(jnp.sum(valid))
+        if n_valid > 0 and not bool(
+            jnp.all(jnp.isfinite(jnp.where(valid, score, 0.0)))
+        ):
+            raise ValueError(
+                "BatchEvaluation.score must be finite for all valid entries"
+            )
         valid_rate = float(n_valid / n_assignments)
         solve_rate = float(jnp.mean(valid & is_solved))
         masked_score = jnp.where(valid, score, 0.0)

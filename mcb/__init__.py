@@ -52,6 +52,14 @@ from .submissions import (
     load_compiler,
     load_symbol,
 )
+from .testing import (
+    ContractError,
+    check_compiler_contract,
+    check_decoder_contract,
+    check_discretizer_contract,
+    check_problem_contract,
+    check_soft_decoder_contract,
+)
 from .types import (
     BatchEvaluation,
     BenchmarkReport,
@@ -77,6 +85,7 @@ __all__ = [
     "BinaryPairReadout",
     "CRNCompiler",
     "CategoricalSampler",
+    "ContractError",
     "DecodedBatch",
     "Decoder",
     "DecoderInfo",
@@ -102,6 +111,11 @@ __all__ = [
     "ValidationError",
     "build_instance_report",
     "canonicalize_x0",
+    "check_compiler_contract",
+    "check_decoder_contract",
+    "check_discretizer_contract",
+    "check_problem_contract",
+    "check_soft_decoder_contract",
     "compute_tts99",
     "evaluate_submission",
     "generate_random_3sat_instance",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .base import (
     BenchmarkSuite,
+    BinaryPairReadout,
     Problem,
     ProblemInstance,
     ReadoutSpec,
@@ -18,6 +19,7 @@ from .sat3 import (
 
 __all__ = [
     "BenchmarkSuite",
+    "BinaryPairReadout",
     "Problem",
     "ProblemInstance",
     "ReadoutSpec",

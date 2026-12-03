@@ -399,10 +399,11 @@ class TestDynamicDecoderResolution:
             """
 from dataclasses import dataclass
 import numpy as np
+from mcb.decoding.base import Decoder, SoftDecoder
 from mcb.types import DecodedBatch
 
 @dataclass
-class CustomHardDecoder:
+class CustomHardDecoder(Decoder):
     name: str = "custom_hard"
     requires_trajectory: bool = False
 
@@ -417,7 +418,7 @@ class CustomHardDecoder:
 
 CUSTOM_HARD_INSTANCE = CustomHardDecoder(name="custom_hard_instance")
 
-class CustomSoftDecoder:
+class CustomSoftDecoder(SoftDecoder):
     name: str = "custom_soft"
     requires_trajectory: bool = False
 

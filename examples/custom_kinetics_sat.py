@@ -12,6 +12,7 @@ import jax.numpy as jnp
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
+from mcb.submissions.base import CRNCompiler
 from mcb.types import MolecularSystem
 
 
@@ -65,7 +66,7 @@ class CooperativeHillKinetics(stx.kinetics.AbstractKinetics):
         return self.propensity_fn(x, reactants, t=t, volume=volume)
 
 
-class HillWalkSATCompiler:
+class HillWalkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
     """Multi-copy 3-SAT CRN compiler using custom ``CooperativeHillKinetics``."""
 
     def __init__(

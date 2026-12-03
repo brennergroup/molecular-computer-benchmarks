@@ -1,0 +1,489 @@
+"""Tests for ABC blueprints, config/boundary validation, and mcb.testing contracts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import mcb
+from examples.chemical_walksat import ChemicalWalkSATCompiler
+from examples.custom_decoder import EnsembleMeanSoftDecoder, TailMajorityHardDecoder
+from examples.custom_kinetics_sat import HillWalkSATCompiler
+from examples.random_walk_sat import RandomWalkSATCompiler
+from mcb.decoding import (
+    ArgmaxDiscretizer,
+    BernoulliSampler,
+    BinaryPairReadout,
+    CategoricalSampler,
+    Decoder,
+    Discretizer,
+    FinalMajorityDecoder,
+    FinalRatioSoftDecoder,
+    SoftDecoder,
+    SoftToHardDecoder,
+    TailMeanRatioSoftDecoder,
+    ThresholdDiscretizer,
+    resolve_decoder,
+)
+from mcb.evaluation import build_instance_report, evaluate_submission
+from mcb.problems import (
+    BenchmarkSuite,
+    Problem,
+    ProblemInstance,
+    ReadoutSpec,
+    SAT3Instance,
+    SAT3Problem,
+    SAT3Readout,
+    generate_random_3sat_suite,
+)
+from mcb.submissions import CRNCompiler, FunctionCompiler, load_compiler
+from mcb.testing import (
+    ContractError,
+    check_compiler_contract,
+    check_decoder_contract,
+    check_discretizer_contract,
+    check_problem_contract,
+    check_soft_decoder_contract,
+)
+from mcb.types import (
+    BatchEvaluation,
+    DecodedBatch,
+    MolecularSystem,
+    SimConfig,
+    SimStats,
+    ValidationConfig,
+)
+from mcb.validation import ValidationError, validate_system
+from tests.fixtures_submissions import (
+    InvalidNegativeX0SATCompiler,
+    ToyMassActionSATCompiler,
+)
+
+
+class TestABCBlueprints:
+    """Incomplete ABC subclasses cannot be instantiated directly."""
+
+    def test_incomplete_abcs_raise_type_error(self) -> None:
+        class BadCompiler(CRNCompiler[Any, Any]):
+            name = "bad"
+
+        class BadProblem(Problem[Any, Any, Any]):
+            name = "bad"
+
+        class BadInstance(ProblemInstance):
+            instance_id = "bad"
+
+        class BadReadout(ReadoutSpec):
+            pass
+
+        class BadBinaryReadout(BinaryPairReadout):
+            def species_names(self) -> tuple[str, ...]:
+                return ()
+
+        class BadDecoder(Decoder[Any, Any]):
+            name = "bad"
+
+        class BadSoftDecoder(SoftDecoder[Any]):
+            name = "bad"
+
+        class BadDiscretizer(Discretizer[Any]):
+            name = "bad"
+
+        for cls in (
+            BadCompiler,
+            BadProblem,
+            BadInstance,
+            BadReadout,
+            BadBinaryReadout,
+            BadDecoder,
+            BadSoftDecoder,
+            BadDiscretizer,
+        ):
+            with pytest.raises(TypeError, match="abstract"):
+                cls()  # type: ignore[abstract]
+
+    def test_soft_decoder_with_discretizer_and_exports(self) -> None:
+        composed = FinalRatioSoftDecoder().with_discretizer(ThresholdDiscretizer())
+        assert isinstance(composed, SoftToHardDecoder)
+        assert isinstance(composed, Decoder)
+        assert composed.name == "final_ratio+threshold"
+        assert mcb.check_decoder_contract is check_decoder_contract
+        assert mcb.ContractError is ContractError
+
+
+class TestConfigAndBoundaryValidation:
+    """ValidationConfig, SimConfig, and pipeline boundary checks fail fast."""
+
+    def test_validation_config_guards(self) -> None:
+        with pytest.raises(TypeError, match="allow_custom_kinetics"):
+            ValidationConfig(allow_custom_kinetics=1)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="check_propensity_sanity"):
+            ValidationConfig(check_propensity_sanity="yes")  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="require_integer_x0"):
+            ValidationConfig(require_integer_x0=0)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="max_species"):
+            ValidationConfig(max_species=True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="max_species"):
+            ValidationConfig(max_species=0)
+        with pytest.raises(ValueError, match="max_reactions"):
+            ValidationConfig(max_reactions=-1)
+        with pytest.raises(ValueError, match="max_reaction_order"):
+            ValidationConfig(max_reaction_order=-1)
+        with pytest.raises(TypeError, match="max_total_molecules"):
+            ValidationConfig(max_total_molecules=True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="max_total_molecules"):
+            ValidationConfig(max_total_molecules=-0.1)
+        with pytest.raises(ValueError, match="max_total_molecules"):
+            ValidationConfig(max_total_molecules=float("nan"))
+
+        # 0-order cap is valid (allows pure birth reactions)
+        assert ValidationConfig(max_reaction_order=0).max_reaction_order == 0
+
+    def test_sim_config_bool_guards(self) -> None:
+        with pytest.raises(TypeError, match="save_trajectory"):
+            SimConfig(save_trajectory=1)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="save_propensities"):
+            SimConfig(save_propensities=0)  # type: ignore[arg-type]
+
+    def test_soft_to_hard_decoder_type_checks(self) -> None:
+        with pytest.raises(TypeError, match="SoftDecoder"):
+            SoftToHardDecoder("not_soft", ThresholdDiscretizer())  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="Discretizer"):
+            SoftToHardDecoder(FinalRatioSoftDecoder(), "not_disc")  # type: ignore[arg-type]
+
+        class BlankNameSoft(SoftDecoder[Any]):
+            name = "  "
+
+            def decode_probs(self, results, readout, *, T=None):
+                del results, readout, T
+                return jnp.zeros((1, 1))
+
+        with pytest.raises(ValueError, match="non-empty string"):
+            BlankNameSoft().with_discretizer(ThresholdDiscretizer())
+
+    def test_evaluate_submission_boundary_checks(self) -> None:
+        problem = SAT3Problem()
+        suite = generate_random_3sat_suite(n_vars=3, alpha=2.0, n_instances=1, seed=0)
+        compiler = ToyMassActionSATCompiler()
+        decoder = FinalMajorityDecoder()
+
+        # Duck-typed non-ABC objects must be rejected fail-fast
+        class DuckCompiler:
+            name = "duck"
+
+            def compile(self, instance):
+                return compiler.compile(instance)
+
+        with pytest.raises(TypeError, match="CRNCompiler"):
+            evaluate_submission(DuckCompiler(), problem, suite, decoder)  # type: ignore[arg-type]
+
+        with pytest.raises(TypeError, match="FunctionCompiler"):
+            evaluate_submission(
+                lambda inst: compiler.compile(inst), problem, suite, decoder
+            )  # type: ignore[arg-type]
+
+        # FunctionCompiler works as expected
+        fn_compiler = FunctionCompiler(compiler.compile, name="fn_wrapped")
+        assert isinstance(fn_compiler, CRNCompiler)
+
+        # Passing SoftDecoder directly hints with_discretizer / SoftToHardDecoder
+        with pytest.raises(TypeError, match="with_discretizer"):
+            evaluate_submission(compiler, problem, suite, FinalRatioSoftDecoder())  # type: ignore[arg-type]
+
+        class BlankDecoder(Decoder[Any, Any]):
+            name = ""
+
+            def decode(self, results, readout, *, key=None, T=None):
+                return decoder.decode(results, readout, key=key, T=T)
+
+        with pytest.raises(ValueError, match="non-empty string"):
+            evaluate_submission(compiler, problem, suite, BlankDecoder())
+
+        with pytest.raises(TypeError, match="decode_seed"):
+            evaluate_submission(
+                compiler,
+                problem,
+                suite,
+                decoder,
+                decode_seed=True,  # type: ignore[arg-type]
+            )
+
+    def test_build_instance_report_and_validate_system_boundaries(self) -> None:
+        inst = SAT3Instance("s1", 3, np.array([[1, 2, 3]], dtype=np.int32))
+        sim_cfg = SimConfig(T=5.0, max_steps=10, n_replicates=3)
+        sim_stats = SimStats(
+            n_species=6,
+            n_reactions=6,
+            total_initial_molecules=6.0,
+            n_replicates=3,
+            overflow_rate=0.0,
+            mean_final_time=5.0,
+            mean_steps=None,
+            wall_time_s=0.01,
+        )
+        assigns = jnp.ones((3, 3), dtype=jnp.bool_)
+        ev = BatchEvaluation(
+            is_solved=jnp.ones(3, dtype=jnp.bool_),
+            score=jnp.ones(3, dtype=jnp.float32),
+        )
+
+        # Bool replicate_ids rejected
+        with pytest.raises(TypeError, match="integer dtype"):
+            build_instance_report(
+                inst,
+                sim_stats,
+                sim_cfg,
+                DecodedBatch(
+                    assignments=assigns, replicate_ids=jnp.ones(3, dtype=jnp.bool_)
+                ),
+                ev,
+            )
+
+        # Out-of-range replicate_ids rejected
+        with pytest.raises(ValueError, match="replicate_ids entries"):
+            build_instance_report(
+                inst,
+                sim_stats,
+                sim_cfg,
+                DecodedBatch(assignments=assigns, replicate_ids=jnp.array([0, 1, 3])),
+                ev,
+            )
+
+        # Non-finite valid score rejected
+        with pytest.raises(ValueError, match="finite"):
+            build_instance_report(
+                inst,
+                sim_stats,
+                sim_cfg,
+                DecodedBatch(assignments=assigns, replicate_ids=jnp.arange(3)),
+                BatchEvaluation(
+                    is_solved=jnp.ones(3, dtype=jnp.bool_),
+                    score=jnp.array([1.0, float("nan"), 1.0], dtype=jnp.float32),
+                ),
+            )
+
+        # validate_system rejects non-ReadoutSpec readout
+        sys_ok = ToyMassActionSATCompiler().compile(inst)
+        bad_sys = MolecularSystem(network=sys_ok.network, x0=sys_ok.x0, readout="bad")
+        with pytest.raises(ValidationError, match="ReadoutSpec"):
+            validate_system(bad_sys, SAT3Problem(), inst)
+
+    def test_dynamic_loader_rejects_duck_decoder_and_blank_compiler(
+        self, tmp_path: Path
+    ) -> None:
+        mod_file = tmp_path / "bad_plugins.py"
+        mod_file.write_text(
+            """
+from mcb.problems.sat3 import SAT3Readout
+from mcb.submissions import CRNCompiler
+from mcb.types import MolecularSystem
+import stochastix as stx
+
+class DuckDecoder:
+    name = "duck"
+    requires_trajectory = False
+    def decode(self, results, readout, *, key=None, T=None):
+        pass
+
+class BlankNameCompiler(CRNCompiler):
+    name = "   "
+    def compile(self, instance):
+        net = stx.ReactionNetwork([stx.Reaction("x1_T -> x1_F", stx.kinetics.MassAction(1.0))])
+        return MolecularSystem(net, {"x1_T": 1.0, "x1_F": 1.0}, SAT3Readout((("x1_T", "x1_F"),)))
+""",
+            encoding="utf-8",
+        )
+        with pytest.raises(TypeError, match="must subclass Decoder or SoftDecoder"):
+            resolve_decoder(f"{mod_file}:DuckDecoder")
+        with pytest.raises(ValueError, match="non-empty string"):
+            load_compiler(f"{mod_file}:BlankNameCompiler")
+
+
+class TestBuiltinsAndExamplesPassContracts:
+    """All built-in and example classes pass the mcb.testing contract suite."""
+
+    def test_compilers_pass_contract(self) -> None:
+        for compiler in (
+            ToyMassActionSATCompiler(),
+            ChemicalWalkSATCompiler(),
+            RandomWalkSATCompiler(),
+            HillWalkSATCompiler(),
+            FunctionCompiler(ToyMassActionSATCompiler().compile, name="wrapped_toy"),
+        ):
+            system = check_compiler_contract(compiler)
+            assert isinstance(system, MolecularSystem)
+
+    def test_decoders_pass_contract(self) -> None:
+        for decoder in (
+            FinalMajorityDecoder(),
+            FinalMajorityDecoder(tie_policy="random"),
+            FinalMajorityDecoder(tie_policy="invalid"),
+            TailMajorityHardDecoder(),
+        ):
+            check_decoder_contract(decoder)
+
+    def test_soft_decoders_pass_contract(self) -> None:
+        for soft_decoder in (
+            FinalRatioSoftDecoder(),
+            TailMeanRatioSoftDecoder(),
+            EnsembleMeanSoftDecoder(),
+        ):
+            check_soft_decoder_contract(soft_decoder)
+            check_soft_decoder_contract(
+                soft_decoder, discretizer=BernoulliSampler(n_samples=2)
+            )
+
+    def test_discretizers_pass_contract(self) -> None:
+        check_discretizer_contract(ThresholdDiscretizer())
+        check_discretizer_contract(ThresholdDiscretizer(tie_policy="random"))
+        check_discretizer_contract(BernoulliSampler(n_samples=3))
+
+        probs_2d_mc = jnp.array([[0.7, 0.2, 0.1], [0.1, 0.8, 0.1]], dtype=jnp.float32)
+        probs_3d_mc = jnp.stack([probs_2d_mc, 1.0 - probs_2d_mc], axis=0)
+        for mc_probs in (probs_2d_mc, probs_3d_mc):
+            check_discretizer_contract(ArgmaxDiscretizer(), probs=mc_probs)
+            check_discretizer_contract(CategoricalSampler(n_samples=2), probs=mc_probs)
+
+    def test_sat3_problem_passes_contract(self) -> None:
+        problem = SAT3Problem()
+        inst = SAT3Instance(
+            "contract_sat",
+            3,
+            np.array([[1, 2, 3], [-1, 2, -3]], dtype=np.int32),
+        )
+        system = ToyMassActionSATCompiler().compile(inst)
+        check_problem_contract(problem, inst, system)
+
+
+class TestBrokenComponentsFailContracts:
+    """Deliberately flawed components raise ContractError with clear diagnostics."""
+
+    def test_broken_compiler_raises_contract_error(self) -> None:
+        with pytest.raises(ContractError):
+            check_compiler_contract(InvalidNegativeX0SATCompiler())
+
+    def test_broken_decoder_cases_raise_contract_error(self) -> None:
+        # 1. Wrong requires_trajectory=False for a decoder that needs >2 trajectory points
+        class LiesAboutTrajectoryDecoder(Decoder[BinaryPairReadout, jax.Array]):
+            name = "liar"
+            requires_trajectory = False
+
+            def decode(self, results, readout, *, key=None, T=None):
+                del key, T
+                x_t, _ = readout.extract(results)
+                if x_t.shape[1] <= 2:
+                    raise RuntimeError("Need trajectory!")
+                return DecodedBatch(
+                    assignments=jnp.ones((x_t.shape[0], x_t.shape[2]), dtype=bool)
+                )
+
+        with pytest.raises(RuntimeError, match="Need trajectory"):
+            check_decoder_contract(LiesAboutTrajectoryDecoder())
+
+        # 2. Out-of-range replicate_ids
+        class BadRepIdsDecoder(Decoder[BinaryPairReadout, jax.Array]):
+            name = "bad_rep_ids"
+            requires_trajectory = False
+
+            def decode(self, results, readout, *, key=None, T=None):
+                del key, T
+                x_t, _ = readout.extract(results)
+                n_rep, _, n_vars = x_t.shape
+                return DecodedBatch(
+                    assignments=jnp.ones((n_rep, n_vars), dtype=jnp.bool_),
+                    replicate_ids=jnp.full((n_rep,), n_rep + 5, dtype=jnp.int32),
+                )
+
+        with pytest.raises(ContractError, match="replicate_ids"):
+            check_decoder_contract(BadRepIdsDecoder())
+
+        # 3. Non-deterministic decoder (ignores passed key / uses global randomness)
+        class NonDetDecoder(Decoder[BinaryPairReadout, jax.Array]):
+            name = "non_det"
+            requires_trajectory = False
+
+            def __init__(self) -> None:
+                self._toggle = False
+
+            def decode(self, results, readout, *, key=None, T=None):
+                del key, T
+                self._toggle = not self._toggle
+                x_t, _ = readout.extract(results)
+                n_rep, _, n_vars = x_t.shape
+                val = self._toggle
+                return DecodedBatch(
+                    assignments=jnp.full((n_rep, n_vars), val, dtype=jnp.bool_),
+                    replicate_ids=jnp.arange(n_rep, dtype=jnp.int32),
+                )
+
+        with pytest.raises(ContractError, match="non-deterministic"):
+            check_decoder_contract(NonDetDecoder())
+
+    def test_broken_soft_decoder_and_discretizer_raise_contract_error(self) -> None:
+        class OutOfRangeSoftDecoder(SoftDecoder[BinaryPairReadout]):
+            name = "bad_probs"
+
+            def decode_probs(self, results, readout, *, T=None):
+                del T
+                x_t, _ = readout.extract(results)
+                return jnp.full((x_t.shape[0], x_t.shape[2]), 1.5, dtype=jnp.float32)
+
+        with pytest.raises(ContractError, match=r"\[0\.0, 1\.0\]"):
+            check_soft_decoder_contract(OutOfRangeSoftDecoder())
+
+        class BadTupleDiscretizer(Discretizer[jax.Array]):
+            name = "bad_tuple"
+
+            def discretize(self, probs, *, key=None):
+                del key
+                return (jnp.ones(probs.shape, dtype=jnp.bool_), None)  # type: ignore[return-value]
+
+        with pytest.raises(ContractError, match="3-tuple"):
+            check_discretizer_contract(BadTupleDiscretizer())
+
+    def test_broken_problem_raises_contract_error(self) -> None:
+        class BadMetadataInstance(ProblemInstance):
+            instance_id = "bad_meta"
+
+            def to_metadata(self) -> dict[str, Any]:
+                return {"nan_val": float("nan")}
+
+        base_problem = SAT3Problem()
+        inst_ok = SAT3Instance("ok", 3, np.array([[1, 2, 3]], dtype=np.int32))
+        system = ToyMassActionSATCompiler().compile(inst_ok)
+
+        with pytest.raises(ContractError, match="JSON-serializable"):
+            check_problem_contract(base_problem, BadMetadataInstance(), system)
+
+        class BrokenEmptyEvalProblem(Problem[SAT3Instance, jax.Array, SAT3Readout]):
+            name = "broken_empty"
+
+            def validate_readout(self, readout, network, instance) -> None:
+                base_problem.validate_readout(readout, network, instance)
+
+            def evaluate_batch(self, instance, assignments) -> BatchEvaluation:
+                del instance
+                n = int(jnp.asarray(assignments).shape[0])
+                return BatchEvaluation(
+                    is_solved=jnp.ones(max(1, n), dtype=jnp.bool_),
+                    score=jnp.ones(max(1, n), dtype=jnp.float32),
+                )
+
+        with pytest.raises(ContractError, match="Empty evaluate_batch"):
+            check_problem_contract(
+                BrokenEmptyEvalProblem(),
+                inst_ok,
+                system,
+                valid_assignments=jnp.zeros((2, 3), dtype=jnp.bool_),
+            )
+
+        # Dummy check so unused import rule doesn't trigger if BenchmarkSuite is removed
+        assert isinstance(
+            BenchmarkSuite(name="s", problem_name="3sat", instances=(inst_ok,)),
+            BenchmarkSuite,
+        )

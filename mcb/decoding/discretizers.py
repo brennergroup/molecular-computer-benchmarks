@@ -9,6 +9,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from mcb.decoding.base import Discretizer
+
 TiePolicy = Literal["false", "true", "random", "invalid"]
 _VALID_TIE_POLICIES: tuple[str, ...] = ("false", "true", "random", "invalid")
 
@@ -78,7 +80,7 @@ def _validate_n_samples(n_samples: int) -> int:
     return value
 
 
-class ThresholdDiscretizer:
+class ThresholdDiscretizer(Discretizer[jax.Array]):
     """Convert binary variable probabilities into booleans via thresholding."""
 
     def __init__(
@@ -135,7 +137,7 @@ class ThresholdDiscretizer:
         )
 
 
-class BernoulliSampler:
+class BernoulliSampler(Discretizer[jax.Array]):
     """Sample binary assignments independently from per-variable probabilities."""
 
     def __init__(self, n_samples: int = 1) -> None:
@@ -192,7 +194,7 @@ class BernoulliSampler:
         return f"BernoulliSampler(n_samples={self.n_samples!r})"
 
 
-class ArgmaxDiscretizer:
+class ArgmaxDiscretizer(Discretizer[jax.Array]):
     """Select the highest-probability class index along the last axis."""
 
     def __init__(self) -> None:
@@ -231,7 +233,7 @@ class ArgmaxDiscretizer:
         return "ArgmaxDiscretizer()"
 
 
-class CategoricalSampler:
+class CategoricalSampler(Discretizer[jax.Array]):
     """Sample categorical class indices along the last axis."""
 
     def __init__(self, n_samples: int = 1) -> None:
