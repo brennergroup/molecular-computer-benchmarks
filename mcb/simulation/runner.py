@@ -108,6 +108,15 @@ def simulate_system(
     Returns:
         Tuple of batched ``stx.SimulationResults`` and summary ``SimStats``.
     """
+    if not isinstance(requires_trajectory, bool):
+        raise TypeError(
+            f"requires_trajectory must be a bool, got {type(requires_trajectory).__name__}"
+        )
+    if key is not None and not isinstance(key, jax.Array):
+        raise TypeError(
+            f"key must be a JAX PRNG key array or None, got {type(key).__name__}"
+        )
+
     if isinstance(network, MolecularSystem):
         if x0_arr is not None and config is not None:
             raise TypeError(
@@ -140,13 +149,17 @@ def simulate_system(
             raise TypeError(
                 "x0_arr is required when passing a ReactionNetwork directly"
             )
+        if isinstance(x0_arr, SimConfig):
+            raise TypeError(
+                "x0_arr is required when passing a ReactionNetwork directly (got SimConfig)"
+            )
         resolved_config = config if config is not None else _DEFAULT_SIM_CONFIG
         if not isinstance(resolved_config, SimConfig):
             raise TypeError(
                 f"Expected a SimConfig, got {type(resolved_config).__name__}"
             )
         net = network
-        resolved_x0 = jnp.asarray(x0_arr)
+        resolved_x0 = canonicalize_x0(x0_arr, net.species)
 
     save_traj = resolved_config.save_trajectory or requires_trajectory
     solver = stx.DirectMethod()

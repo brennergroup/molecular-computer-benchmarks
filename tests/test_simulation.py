@@ -242,3 +242,15 @@ class TestSimulationDeterminismAndChunking:
             simulate_system("bad_input", cfg)  # type: ignore[arg-type]
         with pytest.raises(TypeError, match="x0_arr is required"):
             simulate_system(system.network)  # type: ignore[call-overload]
+        with pytest.raises(TypeError, match="got SimConfig"):
+            simulate_system(system.network, cfg)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="requires_trajectory"):
+            simulate_system(system, cfg, requires_trajectory=1)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="JAX PRNG key"):
+            simulate_system(system, cfg, key="bad_key")  # type: ignore[arg-type]
+
+        # Direct ReactionNetwork path accepts dict x0 via canonicalize_x0
+        res_dict_x0, _ = simulate_system(
+            system.network, dict.fromkeys(system.network.species, 2.0), cfg
+        )
+        assert res_dict_x0.x.shape == (cfg.n_replicates, 2, system.network.n_species)

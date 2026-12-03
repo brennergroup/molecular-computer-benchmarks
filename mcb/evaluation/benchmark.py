@@ -63,11 +63,17 @@ def _validate_hard_decoder(decoder: Any, role: str = "decoder") -> str:
 def _fallback_sim_stats(results: stx.SimulationResults) -> SimStats:
     """Infer basic SimStats from raw stochastix SimulationResults when omitted."""
     x_arr = jnp.asarray(results.x)
-    if x_arr.ndim < 2:
+    if x_arr.ndim < 2 or x_arr.shape[-2] < 1:
         raise ValueError(
-            f"results.x must have at least 2 dimensions, got shape {x_arr.shape}"
+            "results.x must have shape (..., n_timepoints, n_species) with "
+            f"n_timepoints >= 1, got shape {x_arr.shape}"
         )
     t_arr = jnp.asarray(results.t)
+    if t_arr.ndim < 1 or t_arr.shape[-1] < 1:
+        raise ValueError(
+            "results.t must have shape (..., n_timepoints) with "
+            f"n_timepoints >= 1, got shape {t_arr.shape}"
+        )
     n_replicates = int(x_arr.shape[0]) if x_arr.ndim >= 3 else 1
     n_species = int(x_arr.shape[-1])
     total_initial_molecules = float(jnp.mean(jnp.sum(x_arr[..., 0, :], axis=-1)))
@@ -203,6 +209,10 @@ def evaluate_results(
             )
         decode_key = jax.random.PRNGKey(int(decode_seed))
     else:
+        if not isinstance(key, jax.Array):
+            raise TypeError(
+                f"key must be a JAX PRNG key array or None, got {type(key).__name__}"
+            )
         decode_key = key
 
     decoded = decoder.decode(results, readout, key=decode_key, T=sim_config.T)
@@ -284,6 +294,7 @@ def evaluate_submission(
 
     if not isinstance(suite, BenchmarkSuite):
         raise TypeError(f"Expected a BenchmarkSuite, got {type(suite).__name__}")
+    _validate_nonempty_name(suite, "suite")
 
     multi_decoder, decoder_map = _resolve_decoder_map(decoder)
 

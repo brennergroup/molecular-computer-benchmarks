@@ -348,9 +348,18 @@ class TestBuiltinsAndExamplesPassContracts:
             system = check_submission_contract(submission, run_simulation=run_sim)
             assert isinstance(system, MolecularSystem)
 
-        # NetworkSubmission constructor validation guards
+        # NetworkSubmission constructor validation guards & defensive dict copy
+        built_static = net_sub_static.build(
+            SAT3Instance("cp", 4, np.array([[1, 2, 3]], dtype=np.int32))
+        )
+        assert isinstance(built_static.x0, dict)
+        built_static.x0[fixed_net.species[0]] = 999.0
+        assert fixed_x0_static[fixed_net.species[0]] == 2.0
+
         with pytest.raises(ValueError, match="non-empty string"):
             NetworkSubmission(fixed_net, fixed_readout, fixed_x0_static, name=" ")
+        with pytest.raises(ValueError, match="x0 must not be None"):
+            NetworkSubmission(fixed_net, fixed_readout, None, name="x")
         with pytest.raises(TypeError, match="ReactionNetwork"):
             NetworkSubmission("bad_net", fixed_readout, fixed_x0_static, name="x")  # type: ignore[arg-type]
         with pytest.raises(TypeError, match="ReadoutSpec"):
@@ -363,6 +372,8 @@ class TestBuiltinsAndExamplesPassContracts:
                 name="x",
                 metadata="bad",  # type: ignore[arg-type]
             )
+        with pytest.raises(ValueError, match="non-empty string"):
+            FunctionSubmission(ToyMassActionSATCompiler().build, name=123)  # type: ignore[arg-type]
 
     def test_decoders_pass_contract(self) -> None:
         for decoder in (

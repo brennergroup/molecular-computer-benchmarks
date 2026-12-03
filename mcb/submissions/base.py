@@ -67,6 +67,8 @@ class NetworkSubmission[InstanceT, ReadoutSpecT](Submission[InstanceT, ReadoutSp
                 "NetworkSubmission readout must subclass ReadoutSpec, "
                 f"got {type(readout).__name__}"
             )
+        if x0 is None:
+            raise ValueError("NetworkSubmission x0 must not be None")
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError(
                 "NetworkSubmission metadata must be a dict or None, "
@@ -82,6 +84,8 @@ class NetworkSubmission[InstanceT, ReadoutSpecT](Submission[InstanceT, ReadoutSp
     def build(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
         """Return a MolecularSystem pairing the fixed network with encoded x0."""
         resolved_x0 = self.x0(instance) if callable(self.x0) else self.x0
+        if isinstance(resolved_x0, dict):
+            resolved_x0 = dict(resolved_x0)
         return MolecularSystem(
             network=self.network,
             x0=resolved_x0,
@@ -109,11 +113,9 @@ class FunctionSubmission[InstanceT, ReadoutSpecT](Submission[InstanceT, ReadoutS
                 f"Expected a callable submission function, got {type(fn).__name__}"
             )
         resolved_name = (
-            str(name)
-            if name is not None
-            else getattr(fn, "__name__", type(fn).__name__)
+            name if name is not None else getattr(fn, "__name__", type(fn).__name__)
         )
-        if not resolved_name.strip():
+        if not isinstance(resolved_name, str) or not resolved_name.strip():
             raise ValueError(
                 f"FunctionSubmission name must be a non-empty string, got {resolved_name!r}"
             )

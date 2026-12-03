@@ -389,8 +389,9 @@ class TestRNGIndependenceAndSerialization:
         from tests.fixtures_submissions import make_simple_binary_network
 
         # 1. Decoupled simulate_system + evaluate_results (with and without sim_stats)
+        # Use unbiased network + stochastic sampler so exact RNG seed parity matters.
         net, readout = make_simple_binary_network(
-            n_vars=small_sat3_instance.n_vars, k_true=5.0, k_false=1.0
+            n_vars=small_sat3_instance.n_vars, k_true=1.0, k_false=1.0
         )
         net_sub = NetworkSubmission(
             network=net,
@@ -407,32 +408,35 @@ class TestRNGIndependenceAndSerialization:
             T=3.0, max_steps=40, n_replicates=4, sim_seed=7, save_trajectory=True
         )
         dec_final = FinalMajorityDecoder()
-        dec_tail = resolve_decoder("tail_mean_ratio", discretizer="sample", n_samples=2)
+        dec_tail = resolve_decoder("tail_mean_ratio", discretizer="sample", n_samples=3)
 
         system = net_sub.build(small_sat3_instance)
         validate_system(system, sat3_problem, small_sat3_instance)
-        results, sim_stats = simulate_system(system, sim_cfg)
+        inst_sim_key = jax.random.fold_in(jax.random.PRNGKey(sim_cfg.sim_seed), 0)
+        inst_decode_key = jax.random.fold_in(jax.random.PRNGKey(5), 0)
+        results, sim_stats = simulate_system(system, sim_cfg, key=inst_sim_key)
 
         rep_from_results = evaluate_results(
             results,
             system.readout,
             sat3_problem,
             small_sat3_instance,
-            dec_final,
+            dec_tail,
             sim_cfg,
             sim_stats,
-            decode_seed=5,
+            key=inst_decode_key,
         )
         rep_fallback = evaluate_results(
             results,
             system.readout,
             sat3_problem,
             small_sat3_instance,
-            dec_final,
+            dec_tail,
             sim_cfg,
-            decode_seed=5,
+            key=inst_decode_key,
         )
         assert rep_fallback.solve_rate == rep_from_results.solve_rate
+        assert rep_fallback.mean_score == rep_from_results.mean_score
         assert rep_fallback.sim_stats.wall_time_s == 0.0
         assert rep_fallback.sim_stats.n_replicates == sim_cfg.n_replicates
 
@@ -441,11 +445,27 @@ class TestRNGIndependenceAndSerialization:
             problem_name=sat3_problem.name,
             suite_name=suite.name,
             submission_name=net_sub.name,
-            decoder_name=dec_final.name,
+            decoder_name=dec_tail.name,
             sim_config=sim_cfg,
         )
+        rep_single_tail = evaluate_submission(
+            submission=net_sub,
+            problem=sat3_problem,
+            suite=suite,
+            decoder=dec_tail,
+            sim_config=sim_cfg,
+            decode_seed=5,
+        )
+        assert (
+            rep_single_tail.instance_reports[0].solve_rate
+            == rep_from_results.solve_rate
+        )
+        assert (
+            rep_single_tail.instance_reports[0].mean_score
+            == rep_from_results.mean_score
+        )
 
-        # 2. Multi-decoder evaluate_submission on NetworkSubmission matches decoupled loop
+        # 2. Multi-decoder evaluate_submission on NetworkSubmission matches single/decoupled bit-for-bit
         reports_seq = evaluate_submission(
             submission=net_sub,
             problem=sat3_problem,
@@ -456,8 +476,12 @@ class TestRNGIndependenceAndSerialization:
         )
         assert set(reports_seq) == {dec_final.name, dec_tail.name}
         assert (
-            reports_seq[dec_final.name].summary["mean_solve_rate"]
+            reports_seq[dec_tail.name].summary["mean_solve_rate"]
             == bench_manual.summary["mean_solve_rate"]
+        )
+        assert (
+            reports_seq[dec_tail.name].summary["mean_score"]
+            == bench_manual.summary["mean_score"]
         )
         assert (
             reports_seq[dec_tail.name].instance_reports[0].sim_stats.mean_steps
@@ -506,6 +530,70 @@ class TestRNGIndependenceAndSerialization:
                 suite,
                 [FinalRatioSoftDecoder()],  # type: ignore[list-item]
             )
+
+        # 5. Unbatched raw stochsimsolve results work directly in evaluate_results(sim_stats=None)
+        import stochastix as stx
+
+        raw_x0 = jnp.full((net.n_species,), float(small_sat3_instance.n_vars))
+        raw_res = stx.stochsimsolve(
+            jax.random.PRNGKey(0),
+            net,
+            raw_x0,
+            T=2.0,
+            max_steps=30,
+            solver=stx.DirectMethod(),
+            save_trajectory=True,
+        )
+        raw_cfg = SimConfig(T=2.0, max_steps=30, n_replicates=1)
+        raw_rep_final = evaluate_results(
+            raw_res, readout, sat3_problem, small_sat3_instance, dec_final, raw_cfg
+        )
+        raw_rep_tail = evaluate_results(
+            raw_res,
+            readout,
+            sat3_problem,
+            small_sat3_instance,
+            resolve_decoder("tail_mean_ratio", discretizer="threshold"),
+            raw_cfg,
+        )
+        assert raw_rep_final.sim_stats.n_replicates == 1
+        assert raw_rep_final.n_assignments == 1
+        assert raw_rep_tail.n_assignments == 1
+
+        with pytest.raises(TypeError, match="JAX PRNG key"):
+            evaluate_results(
+                raw_res,
+                readout,
+                sat3_problem,
+                small_sat3_instance,
+                dec_final,
+                raw_cfg,
+                key="not_a_key",  # type: ignore[arg-type]
+            )
+
+        # 6. Blank suite.name fails fast before submission.build is invoked
+        from mcb.submissions import FunctionSubmission
+
+        called = False
+
+        def _never_called(inst):
+            nonlocal called
+            called = True
+            return net_sub.build(inst)
+
+        empty_name_suite = BenchmarkSuite(
+            name="  ",
+            problem_name="3sat",
+            instances=(small_sat3_instance,),
+        )
+        with pytest.raises(ValueError, match="suite"):
+            evaluate_submission(
+                FunctionSubmission(_never_called, name="spy"),
+                sat3_problem,
+                empty_name_suite,
+                dec_final,
+            )
+        assert not called
 
     def test_evaluation_and_serialization_validation_guards(
         self,

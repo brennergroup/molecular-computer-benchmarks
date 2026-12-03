@@ -294,7 +294,7 @@ def build_parser() -> argparse.ArgumentParser:
     # mcb eval
     eval_parser = subparsers.add_parser(
         "eval",
-        help="Compile, validate, simulate, decode, and evaluate a CRN submission.",
+        help="Build, validate, simulate, decode, and evaluate a CRN submission.",
     )
     _add_problem_and_suite_args(eval_parser)
     eval_parser.add_argument(
@@ -389,7 +389,7 @@ def build_parser() -> argparse.ArgumentParser:
     # mcb validate
     validate_parser = subparsers.add_parser(
         "validate",
-        help="Compile and validate a submission across a suite without simulating.",
+        help="Build and validate a submission across a suite without simulating.",
     )
     _add_problem_and_suite_args(validate_parser)
     _add_validation_args(validate_parser)
