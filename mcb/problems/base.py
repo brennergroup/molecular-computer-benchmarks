@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import stochastix as stx
 
 from mcb.types import BatchEvaluation
@@ -270,6 +272,65 @@ class BenchmarkSuite[InstanceT]:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+def validate_int_ge(value: Any, *, min_value: int, name: str) -> int:
+    """Validate that ``value`` is a non-boolean integer ``>= min_value``."""
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise TypeError(
+            f"{name} must be an integer >= {min_value}, got {type(value).__name__}"
+        )
+    val = int(value)
+    if val < min_value:
+        raise ValueError(f"{name} must be >= {min_value}, got {val}")
+    return val
+
+
+def validate_edge_prob(edge_prob: Any) -> float:
+    """Validate that ``edge_prob`` is a finite probability in ``[0.0, 1.0]``."""
+    if isinstance(edge_prob, bool) or not isinstance(
+        edge_prob, (int, float, np.integer, np.floating)
+    ):
+        raise TypeError(
+            f"edge_prob must be a real number, got {type(edge_prob).__name__}"
+        )
+    val = float(edge_prob)
+    if not (math.isfinite(val) and 0.0 <= val <= 1.0):
+        raise ValueError(
+            f"edge_prob must be finite and in [0.0, 1.0], got {edge_prob!r}"
+        )
+    return val
+
+
+def validate_n_instances(n_instances: Any) -> int:
+    """Validate that ``n_instances`` is an integer ``>= 1``."""
+    return validate_int_ge(n_instances, min_value=1, name="n_instances")
+
+
+def validate_undirected_edges(edges: Any, n_vars: int) -> np.ndarray:
+    """Validate and canonicalize an undirected graph edge list to read-only ``int32``.
+
+    Each edge ``(u, v)`` is validated in ``int64`` to satisfy ``0 <= u, v < n_vars``
+    and ``u != v``, sorted to ``(min(u, v), max(u, v))``, and checked for duplicates.
+    """
+    raw = np.asarray(edges)
+    if raw.ndim != 2 or raw.shape[1] != 2:
+        raise ValueError(f"edges must have shape (n_edges, 2), got {raw.shape}")
+    if raw.shape[0] > 0:
+        if not np.issubdtype(raw.dtype, np.integer):
+            raise ValueError(f"edges must have an integer dtype, got {raw.dtype}")
+        raw_i64 = raw.astype(np.int64, copy=False)
+        if np.any((raw_i64 < 0) | (raw_i64 >= n_vars)):
+            raise ValueError(f"All edge endpoints must satisfy 0 <= v < {n_vars}")
+        if np.any(raw_i64[:, 0] == raw_i64[:, 1]):
+            raise ValueError("Graph edges cannot contain self-loops")
+        arr = np.sort(raw_i64, axis=1).astype(np.int32, copy=True)
+        if np.unique(arr, axis=0).shape[0] != arr.shape[0]:
+            raise ValueError("Graph edges must not contain duplicate edges")
+    else:
+        arr = np.empty((0, 2), dtype=np.int32)
+    arr.flags.writeable = False
+    return arr
+
+
 __all__ = [
     "BenchmarkSuite",
     "BinaryPairReadout",
@@ -280,5 +341,9 @@ __all__ = [
     "ProblemInstance",
     "ReadoutSpec",
     "validate_dual_rail_readout",
+    "validate_edge_prob",
+    "validate_int_ge",
+    "validate_n_instances",
     "validate_one_hot_readout",
+    "validate_undirected_edges",
 ]
