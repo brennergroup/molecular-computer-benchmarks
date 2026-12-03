@@ -11,7 +11,7 @@ uv sync --extra cuda12   # CUDA 12 GPU + CPU environment (recommended)
 
 ## Quickstart: Python API vs. Equivalent CLI
 
-Both interfaces run the exact same pipeline (compile → validate → simulate → decode → evaluate → JSON report) and produce identical results for the same seeds.
+Both interfaces run the exact same pipeline (build → validate → simulate → decode → evaluate → JSON report) and produce identical results for the same seeds.
 
 ### Python API
 
@@ -29,12 +29,12 @@ decoder = mcb.FinalMajorityDecoder()
 #     mcb.TailMeanRatioSoftDecoder(),
 #     mcb.BernoulliSampler(n_samples=4),
 # )
-# Or resolve by name / file path:
-# decoder = mcb.resolve_decoder("tail_mean_ratio", discretizer="sample", n_samples=4)
+# Or pass multiple decoders to evaluate on the same simulations:
+# reports = mcb.evaluate_submission(..., decoder=[decoder, mcb.TailMeanRatioSoftDecoder().with_discretizer(mcb.ArgmaxDiscretizer())])
 
-# 3. Evaluate a CRNCompiler class (or wrap any callable with mcb.FunctionCompiler(fn))
+# 3. Evaluate a Submission (compiler, trained NetworkSubmission, or FunctionSubmission(fn))
 report = mcb.evaluate_submission(
-    compiler=ChemicalWalkSATCompiler(),
+    submission=ChemicalWalkSATCompiler(),
     problem=mcb.SAT3Problem(),
     suite=suite,
     decoder=decoder,
@@ -72,14 +72,55 @@ uv run mcb eval \
 
 - `uv run mcb list-decoders` — list built-in hard and soft decoders.
 - `uv run mcb generate-suite --n-vars 5 --alpha 3.0 --n-instances 5 --output suite.json` — save a frozen random 3-SAT suite JSON (use with `--suite-file suite.json`).
-- `uv run mcb validate --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler` — validate compiled CRNs without simulating.
+- `uv run mcb validate --submission examples/chemical_walksat.py:ChemicalWalkSATCompiler` — validate built CRNs without simulating.
 - See [`examples/README.md`](examples/README.md) and [`examples/run_quickstart.py`](examples/run_quickstart.py) for `MassAction`, custom `AbstractKinetics`, and custom decoder examples.
+
+## Trained Networks & Direct Trajectory Access
+
+To evaluate a fixed/trained `stochastix.ReactionNetwork` across a suite where each instance sets the initial concentrations (or other inputs), wrap it with `mcb.NetworkSubmission`:
+
+```python
+submission = mcb.NetworkSubmission(
+    network=trained_network,
+    readout=readout,
+    x0=encode_x0,  # callable (instance) -> dict/array, or a static initial state
+    name="trained_crn",
+)
+reports = mcb.evaluate_submission(
+    submission=submission,
+    problem=mcb.SAT3Problem(),
+    suite=suite,
+    decoder={"final": dec_a, "tail": dec_b},  # simulate once, score both decoders
+    sim_config=mcb.SimConfig(T=30.0, max_steps=500, n_replicates=16),
+)
+```
+
+For full control over raw `stx.SimulationResults` (e.g., logging custom per-trajectory observables such as entropy production rate, or reusing one simulation run interactively), call `mcb.simulate_system` and `mcb.evaluate_results` directly:
+
+```python
+cfg = mcb.SimConfig(
+    T=30.0, max_steps=500, n_replicates=16, save_trajectory=True, save_propensities=True
+)
+system = mcb.MolecularSystem(network=trained_network, x0=x0, readout=readout)
+mcb.validate_system(system, problem, instance)
+
+results, sim_stats = mcb.simulate_system(system, cfg)
+# Compute custom observables directly from results (x, t, reactions, propensities):
+# epr = compute_epr(system.network, results)
+
+rep_a = mcb.evaluate_results(
+    results, system.readout, problem, instance, dec_a, cfg, sim_stats
+)
+rep_b = mcb.evaluate_results(
+    results, system.readout, problem, instance, dec_b, cfg, sim_stats
+)
+```
 
 ## Implementing & Verifying Custom Components
 
 Subclass the `mcb` abstract base classes and verify them with the built-in contract helpers before running full benchmarks:
 
-- **Submissions:** subclass `mcb.CRNCompiler` (or wrap a callable with `mcb.FunctionCompiler(fn)`) and check with `mcb.check_compiler_contract(compiler)`.
+- **Submissions:** subclass `mcb.Submission` (or use `mcb.NetworkSubmission` / `mcb.FunctionSubmission(fn)`) and check with `mcb.check_submission_contract(submission)`.
 - **Decoders & Discretizers:** subclass `mcb.Decoder`, `mcb.SoftDecoder` (compose via `soft_dec.with_discretizer(disc)`), or `mcb.Discretizer` and check with `mcb.check_decoder_contract`, `mcb.check_soft_decoder_contract`, or `mcb.check_discretizer_contract`.
 - **Problems & Readouts:** subclass `mcb.Problem`, `mcb.ProblemInstance`, and `mcb.ReadoutSpec` (or `mcb.BinaryPairReadout`) and check with `mcb.check_problem_contract(problem, instance, system)`.
 
@@ -88,7 +129,7 @@ import mcb
 from examples.chemical_walksat import ChemicalWalkSATCompiler
 from examples.custom_decoder import EnsembleMeanSoftDecoder, TailMajorityHardDecoder
 
-mcb.check_compiler_contract(ChemicalWalkSATCompiler())
+mcb.check_submission_contract(ChemicalWalkSATCompiler())
 mcb.check_soft_decoder_contract(EnsembleMeanSoftDecoder())
 mcb.check_decoder_contract(TailMajorityHardDecoder())
 ```

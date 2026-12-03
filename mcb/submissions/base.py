@@ -1,4 +1,4 @@
-"""Submission compiler abstract base class, function adapter, and symbol loader."""
+"""Submission abstract base class, network/function adapters, and symbol loader."""
 
 from __future__ import annotations
 
@@ -11,15 +11,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import stochastix as stx
+
+from mcb.problems.base import ReadoutSpec
 from mcb.types import MolecularSystem
 
 
-class CRNCompiler[InstanceT, ReadoutSpecT](ABC):
-    """Abstract base class for a submission compiling a problem instance into a CRN.
+class Submission[InstanceT, ReadoutSpecT](ABC):
+    """Abstract base class for a submission mapping a problem instance to a CRN.
 
     Submission contract notes for subclasses:
     - ``name`` must be a non-empty string identifying the submission in reports.
-    - :meth:`compile` must return a :class:`mcb.types.MolecularSystem` containing:
+    - :meth:`build` must return a :class:`mcb.types.MolecularSystem` containing:
       - ``network``: a non-empty ``stochastix.ReactionNetwork`` with finite
         positive ``volume``.
       - ``x0``: initial species state (``dict[str, float]`` matching
@@ -34,12 +37,67 @@ class CRNCompiler[InstanceT, ReadoutSpecT](ABC):
     name: str
 
     @abstractmethod
-    def compile(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
-        """Compile a problem instance into a :class:`mcb.types.MolecularSystem`."""
+    def build(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
+        """Build a :class:`mcb.types.MolecularSystem` for a problem instance."""
 
 
-class FunctionCompiler[InstanceT, ReadoutSpecT](CRNCompiler[InstanceT, ReadoutSpecT]):
-    """Adapter wrapping a callable ``(instance) -> MolecularSystem`` as a CRNCompiler."""
+class NetworkSubmission[InstanceT, ReadoutSpecT](Submission[InstanceT, ReadoutSpecT]):
+    """Submission wrapping a fixed (e.g., trained) ReactionNetwork across instances."""
+
+    def __init__(
+        self,
+        network: stx.ReactionNetwork,
+        readout: ReadoutSpecT,
+        x0: Callable[[InstanceT], Any] | Any,
+        *,
+        name: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"NetworkSubmission name must be a non-empty string, got {name!r}"
+            )
+        if not isinstance(network, stx.ReactionNetwork):
+            raise TypeError(
+                "NetworkSubmission network must be a stochastix.ReactionNetwork, "
+                f"got {type(network).__name__}"
+            )
+        if not isinstance(readout, ReadoutSpec):
+            raise TypeError(
+                "NetworkSubmission readout must subclass ReadoutSpec, "
+                f"got {type(readout).__name__}"
+            )
+        if metadata is not None and not isinstance(metadata, dict):
+            raise TypeError(
+                "NetworkSubmission metadata must be a dict or None, "
+                f"got {type(metadata).__name__}"
+            )
+
+        self.network = network
+        self.readout = readout
+        self.x0 = x0
+        self.name: str = name
+        self.metadata: dict[str, Any] = dict(metadata) if metadata is not None else {}
+
+    def build(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
+        """Return a MolecularSystem pairing the fixed network with encoded x0."""
+        resolved_x0 = self.x0(instance) if callable(self.x0) else self.x0
+        return MolecularSystem(
+            network=self.network,
+            x0=resolved_x0,
+            readout=self.readout,
+            metadata=dict(self.metadata),
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"NetworkSubmission(name={self.name!r}, "
+            f"n_species={self.network.n_species}, n_reactions={self.network.n_reactions})"
+        )
+
+
+class FunctionSubmission[InstanceT, ReadoutSpecT](Submission[InstanceT, ReadoutSpecT]):
+    """Adapter wrapping a callable ``(instance) -> MolecularSystem`` as a Submission."""
 
     def __init__(
         self,
@@ -48,7 +106,7 @@ class FunctionCompiler[InstanceT, ReadoutSpecT](CRNCompiler[InstanceT, ReadoutSp
     ) -> None:
         if not callable(fn):
             raise TypeError(
-                f"Expected a callable compiler function, got {type(fn).__name__}"
+                f"Expected a callable submission function, got {type(fn).__name__}"
             )
         resolved_name = (
             str(name)
@@ -57,17 +115,17 @@ class FunctionCompiler[InstanceT, ReadoutSpecT](CRNCompiler[InstanceT, ReadoutSp
         )
         if not resolved_name.strip():
             raise ValueError(
-                f"FunctionCompiler name must be a non-empty string, got {resolved_name!r}"
+                f"FunctionSubmission name must be a non-empty string, got {resolved_name!r}"
             )
         self.fn = fn
         self.name: str = resolved_name
 
-    def compile(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
-        """Invoke the wrapped callable to compile the instance."""
+    def build(self, instance: InstanceT) -> MolecularSystem[ReadoutSpecT]:
+        """Invoke the wrapped callable to build the MolecularSystem."""
         return self.fn(instance)
 
     def __repr__(self) -> str:
-        return f"FunctionCompiler(name={self.name!r}, fn={self.fn!r})"
+        return f"FunctionSubmission(name={self.name!r}, fn={self.fn!r})"
 
 
 def load_symbol(spec: str) -> Any:
@@ -109,33 +167,34 @@ def load_symbol(spec: str) -> Any:
     return getattr(module, attr_name)
 
 
-def load_compiler(spec: str) -> CRNCompiler[Any, Any]:
-    """Load a CRNCompiler subclass, instance, or callable from a symbol spec."""
+def load_submission(spec: str) -> Submission[Any, Any]:
+    """Load a Submission subclass, instance, or callable from a symbol spec."""
     obj = load_symbol(spec)
     if isinstance(obj, type):
         obj = obj()
-    if isinstance(obj, CRNCompiler):
-        compiler_name = getattr(obj, "name", None)
-        if not isinstance(compiler_name, str) or not compiler_name.strip():
+    if isinstance(obj, Submission):
+        submission_name = getattr(obj, "name", None)
+        if not isinstance(submission_name, str) or not submission_name.strip():
             raise ValueError(
-                f"CRNCompiler {spec!r} ({type(obj).__name__}) must define a "
-                f"non-empty string 'name', got {compiler_name!r}"
+                f"Submission {spec!r} ({type(obj).__name__}) must define a "
+                f"non-empty string 'name', got {submission_name!r}"
             )
         return obj
     if callable(obj):
-        return FunctionCompiler(
+        return FunctionSubmission(
             obj,
             name=getattr(obj, "__name__", type(obj).__name__),
         )
     raise TypeError(
         f"Loaded object {spec!r} ({type(obj).__name__}) must subclass "
-        "CRNCompiler or be callable"
+        "Submission or be callable"
     )
 
 
 __all__ = [
-    "CRNCompiler",
-    "FunctionCompiler",
-    "load_compiler",
+    "FunctionSubmission",
+    "NetworkSubmission",
+    "Submission",
+    "load_submission",
     "load_symbol",
 ]

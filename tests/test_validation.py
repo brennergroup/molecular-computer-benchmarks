@@ -48,12 +48,12 @@ class TestValidationSuccess:
         toy_mass_action_compiler: ToyMassActionSATCompiler,
         toy_custom_kinetics_compiler: ToyCustomKineticsSATCompiler,
     ) -> None:
-        sys_ma = toy_mass_action_compiler.compile(small_sat3_instance)
+        sys_ma = toy_mass_action_compiler.build(small_sat3_instance)
         x0_ma = validate_system(sys_ma, sat3_problem, small_sat3_instance)
         assert isinstance(x0_ma, jax.Array)
         assert x0_ma.shape == (sys_ma.network.n_species,)
 
-        sys_custom = toy_custom_kinetics_compiler.compile(small_sat3_instance)
+        sys_custom = toy_custom_kinetics_compiler.build(small_sat3_instance)
         x0_custom = validate_system(sys_custom, sat3_problem, small_sat3_instance)
         assert isinstance(x0_custom, jax.Array)
         assert x0_custom.shape == (sys_custom.network.n_species,)
@@ -114,7 +114,7 @@ class TestValidationFailures:
             validate_system(system, sat3_problem, small_sat3_instance)
 
     def test_complex_and_bool_x0_and_config_guards(self) -> None:
-        from mcb.submissions.base import load_compiler
+        from mcb.submissions.base import load_submission
         from mcb.types import SimConfig
 
         net, readout = make_simple_binary_network(n_vars=3)
@@ -142,11 +142,13 @@ class TestValidationFailures:
         with pytest.raises(TypeError, match="replicate_batch_size"):
             SimConfig(replicate_batch_size=True)  # type: ignore[arg-type]
 
-        # load_compiler accepts a callable class
-        compiler = load_compiler("tests.fixtures_submissions:ToyMassActionSATCompiler")
-        assert compiler.name == "toy_mass_action"
+        # load_submission accepts a callable class
+        submission = load_submission(
+            "tests.fixtures_submissions:ToyMassActionSATCompiler"
+        )
+        assert submission.name == "toy_mass_action"
         assert isinstance(
-            compiler.compile(
+            submission.build(
                 SAT3Instance("s", 3, np.array([[1, 2, 3]], dtype=np.int32))
             ),
             MolecularSystem,
@@ -228,7 +230,7 @@ class TestValidationFailures:
         small_sat3_instance: SAT3Instance,
         toy_custom_kinetics_compiler: ToyCustomKineticsSATCompiler,
     ) -> None:
-        system = toy_custom_kinetics_compiler.compile(small_sat3_instance)
+        system = toy_custom_kinetics_compiler.build(small_sat3_instance)
         with pytest.raises(ValidationError, match="non-MassAction"):
             validate_system(
                 system,

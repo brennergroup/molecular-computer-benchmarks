@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import time
+from typing import Any, overload
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import stochastix as stx
 
-from mcb.types import SimConfig, SimStats
+from mcb.types import MolecularSystem, SimConfig, SimStats
+from mcb.validation.checks import canonicalize_x0
+
+_DEFAULT_SIM_CONFIG = SimConfig()
 
 
 def _concat_sim_results(chunks: list[stx.SimulationResults]) -> stx.SimulationResults:
@@ -44,53 +48,133 @@ def _concat_sim_results(chunks: list[stx.SimulationResults]) -> stx.SimulationRe
     )
 
 
+@overload
+def simulate_system(
+    network: MolecularSystem[Any],
+    config: SimConfig = ...,
+    /,
+    *,
+    requires_trajectory: bool = False,
+    key: jax.Array | None = None,
+) -> tuple[stx.SimulationResults, SimStats]: ...
+
+
+@overload
+def simulate_system(
+    network: MolecularSystem[Any],
+    /,
+    *,
+    config: SimConfig = ...,
+    requires_trajectory: bool = False,
+    key: jax.Array | None = None,
+) -> tuple[stx.SimulationResults, SimStats]: ...
+
+
+@overload
 def simulate_system(
     network: stx.ReactionNetwork,
     x0_arr: jax.Array,
-    config: SimConfig,
+    config: SimConfig = ...,
+    *,
+    requires_trajectory: bool = False,
+    key: jax.Array | None = None,
+) -> tuple[stx.SimulationResults, SimStats]: ...
+
+
+def simulate_system(
+    network: MolecularSystem[Any] | stx.ReactionNetwork,
+    x0_arr: jax.Array | SimConfig | None = None,
+    config: SimConfig | None = None,
     *,
     requires_trajectory: bool = False,
     key: jax.Array | None = None,
 ) -> tuple[stx.SimulationResults, SimStats]:
-    """Simulate a validated ReactionNetwork using stochastix DirectMethod.
+    """Simulate a validated MolecularSystem or ReactionNetwork via DirectMethod.
+
+    Supports both ``simulate_system(system, config=...)`` (accepting a
+    :class:`mcb.types.MolecularSystem` directly) and
+    ``simulate_system(network, x0_arr, config)``.
 
     Args:
-        network: Validated stochastix reaction network.
-        x0_arr: Canonical 1D initial state array of shape ``(n_species,)``.
-        config: Simulation configuration.
+        network: Either a :class:`mcb.types.MolecularSystem` or a validated
+            ``stochastix.ReactionNetwork``.
+        x0_arr: When ``network`` is a ``ReactionNetwork``, canonical 1D initial
+            state array of shape ``(n_species,)``. When ``network`` is a
+            ``MolecularSystem``, an optional positional :class:`SimConfig`.
+        config: Simulation configuration (defaults to ``SimConfig()``).
         requires_trajectory: Whether the downstream decoder needs full trajectories.
         key: Optional JAX PRNG key; defaults to ``jax.random.PRNGKey(config.sim_seed)``.
 
     Returns:
         Tuple of batched ``stx.SimulationResults`` and summary ``SimStats``.
     """
-    save_traj = config.save_trajectory or requires_trajectory
+    if isinstance(network, MolecularSystem):
+        if x0_arr is not None and config is not None:
+            raise TypeError(
+                "Pass SimConfig either positionally or via 'config=', not both, "
+                "when simulating a MolecularSystem"
+            )
+        resolved_config = (
+            x0_arr
+            if x0_arr is not None
+            else (config if config is not None else _DEFAULT_SIM_CONFIG)
+        )
+        if not isinstance(resolved_config, SimConfig):
+            raise TypeError(
+                f"Expected a SimConfig, got {type(resolved_config).__name__}"
+            )
+        net = network.network
+        if not isinstance(net, stx.ReactionNetwork):
+            raise TypeError(
+                f"Expected system.network to be a stochastix.ReactionNetwork, "
+                f"got {type(net).__name__}"
+            )
+        resolved_x0 = canonicalize_x0(network.x0, net.species)
+    else:
+        if not isinstance(network, stx.ReactionNetwork):
+            raise TypeError(
+                "Expected a MolecularSystem or stochastix.ReactionNetwork, "
+                f"got {type(network).__name__}"
+            )
+        if x0_arr is None:
+            raise TypeError(
+                "x0_arr is required when passing a ReactionNetwork directly"
+            )
+        resolved_config = config if config is not None else _DEFAULT_SIM_CONFIG
+        if not isinstance(resolved_config, SimConfig):
+            raise TypeError(
+                f"Expected a SimConfig, got {type(resolved_config).__name__}"
+            )
+        net = network
+        resolved_x0 = jnp.asarray(x0_arr)
+
+    save_traj = resolved_config.save_trajectory or requires_trajectory
     solver = stx.DirectMethod()
-    base_key = jax.random.PRNGKey(config.sim_seed) if key is None else key
-    all_keys = jax.random.split(base_key, config.n_replicates)
+    base_key = jax.random.PRNGKey(resolved_config.sim_seed) if key is None else key
+    all_keys = jax.random.split(base_key, resolved_config.n_replicates)
 
     def _run_one(
-        k: jax.Array, net: stx.ReactionNetwork, x0: jax.Array
+        k: jax.Array, rxn_net: stx.ReactionNetwork, x0: jax.Array
     ) -> stx.SimulationResults:
         if not save_traj:
             return stx.faststochsimsolve(
                 k,
-                net,
+                rxn_net,
                 x0,
-                T=config.T,
-                max_steps=config.max_steps,
+                T=resolved_config.T,
+                max_steps=resolved_config.max_steps,
                 solver=solver,
-                save_propensities=config.save_propensities,
+                save_propensities=resolved_config.save_propensities,
             )
         return stx.stochsimsolve(
             k,
-            net,
+            rxn_net,
             x0,
-            T=config.T,
-            max_steps=config.max_steps,
+            T=resolved_config.T,
+            max_steps=resolved_config.max_steps,
             solver=solver,
             save_trajectory=True,
-            save_propensities=config.save_propensities,
+            save_propensities=resolved_config.save_propensities,
         )
 
     _vmapped = eqx.filter_vmap(_run_one, in_axes=(0, None, None))
@@ -99,22 +183,22 @@ def simulate_system(
     # whose static ReactionNetwork matrices differ.
     @eqx.filter_jit
     def _run_batch(
-        keys: jax.Array, net: stx.ReactionNetwork, x0: jax.Array
+        keys: jax.Array, rxn_net: stx.ReactionNetwork, x0: jax.Array
     ) -> stx.SimulationResults:
-        return _vmapped(keys, net, x0)
+        return _vmapped(keys, rxn_net, x0)
 
-    batch_size = config.replicate_batch_size
-    if batch_size is None or batch_size >= config.n_replicates:
-        batch_size = config.n_replicates
+    batch_size = resolved_config.replicate_batch_size
+    if batch_size is None or batch_size >= resolved_config.n_replicates:
+        batch_size = resolved_config.n_replicates
 
     t_start = time.perf_counter()
     chunks = [
         _run_batch(
-            all_keys[start : min(start + batch_size, config.n_replicates)],
-            network,
-            x0_arr,
+            all_keys[start : min(start + batch_size, resolved_config.n_replicates)],
+            net,
+            resolved_x0,
         )
-        for start in range(0, config.n_replicates, batch_size)
+        for start in range(0, resolved_config.n_replicates, batch_size)
     ]
     results = _concat_sim_results(chunks)
     jax.block_until_ready(
@@ -135,10 +219,10 @@ def simulate_system(
     )
 
     stats = SimStats(
-        n_species=network.n_species,
-        n_reactions=network.n_reactions,
-        total_initial_molecules=float(jnp.sum(x0_arr)),
-        n_replicates=config.n_replicates,
+        n_species=net.n_species,
+        n_reactions=net.n_reactions,
+        total_initial_molecules=float(jnp.sum(resolved_x0)),
+        n_replicates=resolved_config.n_replicates,
         overflow_rate=float(jnp.mean(results.time_overflow)),
         mean_final_time=float(jnp.mean(results.t[:, -1])),
         mean_steps=mean_steps,

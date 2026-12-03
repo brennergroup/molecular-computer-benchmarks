@@ -28,7 +28,7 @@ class TestSimulationDispatchAndShapes:
         small_sat3_instance: SAT3Instance,
         toy_mass_action_compiler: ToyMassActionSATCompiler,
     ) -> None:
-        system = toy_mass_action_compiler.compile(small_sat3_instance)
+        system = toy_mass_action_compiler.build(small_sat3_instance)
         x0_arr = validate_system(system, sat3_problem, small_sat3_instance)
         n_rep = 6
         n_sp = system.network.n_species
@@ -37,6 +37,12 @@ class TestSimulationDispatchAndShapes:
         # Fast path (save_trajectory=False, requires_trajectory=False)
         fast_cfg = SimConfig(T=5.0, max_steps=max_steps, n_replicates=n_rep, sim_seed=1)
         res_fast, stats_fast = simulate_system(system.network, x0_arr, fast_cfg)
+        # MolecularSystem dispatch matches ReactionNetwork + x0_arr bit-for-bit
+        res_sys_pos, stats_sys_pos = simulate_system(system, fast_cfg)
+        res_sys_kw, _ = simulate_system(system, config=fast_cfg)
+        assert np.array_equal(np.asarray(res_sys_pos.x), np.asarray(res_fast.x))
+        assert np.array_equal(np.asarray(res_sys_kw.x), np.asarray(res_fast.x))
+        assert stats_sys_pos.n_species == stats_fast.n_species
         assert res_fast.x.shape == (n_rep, 2, n_sp)
         assert res_fast.t.shape == (n_rep, 2)
         assert res_fast.reactions is None
@@ -85,7 +91,7 @@ class TestSimulationEdgeCases:
         small_sat3_instance: SAT3Instance,
         toy_mass_action_compiler: ToyMassActionSATCompiler,
     ) -> None:
-        system = toy_mass_action_compiler.compile(small_sat3_instance)
+        system = toy_mass_action_compiler.build(small_sat3_instance)
         x0_arr = validate_system(system, sat3_problem, small_sat3_instance)
         cfg = SimConfig(T=100.0, max_steps=2, n_replicates=8, sim_seed=4)
 
@@ -99,7 +105,7 @@ class TestSimulationEdgeCases:
         small_sat3_instance: SAT3Instance,
         dead_network_compiler: DeadNetworkSATCompiler,
     ) -> None:
-        system = dead_network_compiler.compile(small_sat3_instance)
+        system = dead_network_compiler.build(small_sat3_instance)
         x0_arr = validate_system(system, sat3_problem, small_sat3_instance)
         cfg = SimConfig(T=10.0, max_steps=50, n_replicates=5, sim_seed=0)
 
@@ -128,7 +134,7 @@ class TestSimulationDeterminismAndChunking:
         small_sat3_instance: SAT3Instance,
         toy_mass_action_compiler: ToyMassActionSATCompiler,
     ) -> None:
-        system = toy_mass_action_compiler.compile(small_sat3_instance)
+        system = toy_mass_action_compiler.build(small_sat3_instance)
         x0_arr = validate_system(system, sat3_problem, small_sat3_instance)
 
         cfg_a = SimConfig(T=2.0, max_steps=200, n_replicates=6, sim_seed=17)
@@ -149,7 +155,7 @@ class TestSimulationDeterminismAndChunking:
         small_sat3_instance: SAT3Instance,
         toy_mass_action_compiler: ToyMassActionSATCompiler,
     ) -> None:
-        system = toy_mass_action_compiler.compile(small_sat3_instance)
+        system = toy_mass_action_compiler.build(small_sat3_instance)
         x0_arr = validate_system(system, sat3_problem, small_sat3_instance)
 
         for save_traj in (False, True):
@@ -193,7 +199,7 @@ class TestSimulationDeterminismAndChunking:
         small_sat3_instance: SAT3Instance,
         toy_custom_kinetics_compiler: ToyCustomKineticsSATCompiler,
     ) -> None:
-        system = toy_custom_kinetics_compiler.compile(small_sat3_instance)
+        system = toy_custom_kinetics_compiler.build(small_sat3_instance)
         x0_arr = validate_system(system, sat3_problem, small_sat3_instance)
 
         @eqx.filter_jit
@@ -215,3 +221,24 @@ class TestSimulationDeterminismAndChunking:
         )
         assert np.array_equal(np.asarray(res_direct.x), np.asarray(res_runner.x))
         assert stats.mean_final_time > 0.0
+
+    def test_simulate_system_argument_validation(
+        self,
+        small_sat3_instance: SAT3Instance,
+        toy_mass_action_compiler: ToyMassActionSATCompiler,
+    ) -> None:
+        import pytest
+
+        system = toy_mass_action_compiler.build(small_sat3_instance)
+        cfg = SimConfig(T=1.0, max_steps=10, n_replicates=2)
+
+        with pytest.raises(TypeError, match="not both"):
+            simulate_system(system, cfg, config=cfg)  # type: ignore[call-overload]
+        with pytest.raises(TypeError, match="SimConfig"):
+            simulate_system(system, "bad_cfg")  # type: ignore[arg-type]
+        with pytest.raises(
+            TypeError, match="MolecularSystem or stochastix.ReactionNetwork"
+        ):
+            simulate_system("bad_input", cfg)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="x0_arr is required"):
+            simulate_system(system.network)  # type: ignore[call-overload]

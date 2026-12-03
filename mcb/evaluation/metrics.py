@@ -12,11 +12,15 @@ import numpy as np
 from mcb.problems.base import ProblemInstance
 from mcb.types import (
     BatchEvaluation,
+    BenchmarkReport,
     DecodedBatch,
     InstanceReport,
     SimConfig,
     SimStats,
+    ValidationConfig,
 )
+
+_DEFAULT_VALIDATION_CONFIG = ValidationConfig()
 
 
 def compute_tts99(solve_rate: float, time_per_run: float) -> float | None:
@@ -227,7 +231,56 @@ def summarize_benchmark(
     }
 
 
+def build_benchmark_report(
+    instance_reports: Sequence[InstanceReport],
+    *,
+    problem_name: str,
+    suite_name: str,
+    submission_name: str,
+    decoder_name: str,
+    sim_config: SimConfig,
+    validation_config: ValidationConfig = _DEFAULT_VALIDATION_CONFIG,
+) -> BenchmarkReport:
+    """Assemble a ``BenchmarkReport`` from a sequence of ``InstanceReport``s."""
+    for field_label, field_val in (
+        ("problem_name", problem_name),
+        ("suite_name", suite_name),
+        ("submission_name", submission_name),
+        ("decoder_name", decoder_name),
+    ):
+        if not isinstance(field_val, str) or not field_val.strip():
+            raise ValueError(
+                f"{field_label} must be a non-empty string, got {field_val!r}"
+            )
+    if not isinstance(sim_config, SimConfig):
+        raise TypeError(f"Expected a SimConfig, got {type(sim_config).__name__}")
+    if not isinstance(validation_config, ValidationConfig):
+        raise TypeError(
+            f"Expected a ValidationConfig, got {type(validation_config).__name__}"
+        )
+
+    reports = tuple(instance_reports)
+    for idx, rep in enumerate(reports):
+        if not isinstance(rep, InstanceReport):
+            raise TypeError(
+                f"Expected instance_reports[{idx}] to be InstanceReport, "
+                f"got {type(rep).__name__}"
+            )
+
+    return BenchmarkReport(
+        problem_name=problem_name,
+        suite_name=suite_name,
+        submission_name=submission_name,
+        decoder_name=decoder_name,
+        sim_config=sim_config,
+        validation_config=validation_config,
+        instance_reports=reports,
+        summary=summarize_benchmark(reports),
+    )
+
+
 __all__ = [
+    "build_benchmark_report",
     "build_instance_report",
     "compute_tts99",
     "summarize_benchmark",

@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
-from mcb.submissions.base import CRNCompiler
+from mcb.submissions.base import Submission
 from mcb.types import MolecularSystem
 
 
@@ -53,7 +53,7 @@ class SaturatingHillKinetics(stx.kinetics.AbstractKinetics):
         return self.propensity_fn(x, reactants, t=t, volume=volume)
 
 
-class ToyMassActionSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
+class ToyMassActionSATCompiler(Submission[SAT3Instance, SAT3Readout]):
     """Reversible MassAction ``x{i}_T <-> x{i}_F`` compiler with configurable bias."""
 
     def __init__(
@@ -70,7 +70,7 @@ class ToyMassActionSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         self.init_false = float(init_false)
         self.name = name
 
-    def compile(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
+    def build(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
         """Compile a 3-SAT instance into independent reversible variable pairs."""
         pairs = _sat3_pair_names(instance.n_vars)
         reactions: list[stx.Reaction] = []
@@ -99,7 +99,7 @@ class ToyMassActionSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         )
 
 
-class ToyCustomKineticsSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
+class ToyCustomKineticsSATCompiler(Submission[SAT3Instance, SAT3Readout]):
     """Toy 3-SAT compiler using custom ``SaturatingHillKinetics`` reactions."""
 
     def __init__(
@@ -114,7 +114,7 @@ class ToyCustomKineticsSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         self.init_count = float(init_count)
         self.name = name
 
-    def compile(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
+    def build(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
         """Compile a 3-SAT instance using saturating custom kinetics."""
         pairs = _sat3_pair_names(instance.n_vars)
         reactions: list[stx.Reaction] = []
@@ -143,7 +143,7 @@ class ToyCustomKineticsSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         )
 
 
-class DeadNetworkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
+class DeadNetworkSATCompiler(Submission[SAT3Instance, SAT3Readout]):
     """Zero-propensity network compiler producing zero-step trajectories (``t[:, -1] == 0.0``)."""
 
     def __init__(
@@ -156,7 +156,7 @@ class DeadNetworkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         self.init_false = float(init_false)
         self.name = name
 
-    def compile(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
+    def build(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
         """Compile a zero-rate network where no reactions ever fire."""
         pairs = _sat3_pair_names(instance.n_vars)
         reactions: list[stx.Reaction] = []
@@ -185,12 +185,12 @@ class DeadNetworkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         )
 
 
-class InvalidNegativeX0SATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
+class InvalidNegativeX0SATCompiler(Submission[SAT3Instance, SAT3Readout]):
     """Invalid submission producing negative initial counts for ``mcb validate`` failure tests."""
 
     name: str = "invalid_negative_x0"
 
-    def compile(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
+    def build(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
         """Compile a system with an invalid negative species count."""
         pairs = _sat3_pair_names(instance.n_vars)
         reactions: list[stx.Reaction] = []

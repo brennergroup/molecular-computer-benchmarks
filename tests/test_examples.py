@@ -14,14 +14,14 @@ from mcb import (
     ValidationConfig,
     ValidationError,
     evaluate_submission,
-    load_compiler,
+    load_submission,
     resolve_decoder,
     validate_system,
 )
 
 
 class TestExamples:
-    """Verify all example compilers, custom kinetics, and custom decoders."""
+    """Verify all example submissions, custom kinetics, and custom decoders."""
 
     @pytest.mark.parametrize(
         ("spec", "expected_name"),
@@ -34,11 +34,11 @@ class TestExamples:
             ("examples/custom_kinetics_sat.py:HillWalkSATCompiler", "hill_walksat"),
         ],
     )
-    def test_example_compilers_load_and_validate_including_sparse_instance(
+    def test_example_submissions_load_and_validate_including_sparse_instance(
         self, spec: str, expected_name: str
     ) -> None:
-        compiler = load_compiler(spec)
-        assert compiler.name == expected_name
+        submission = load_submission(spec)
+        assert submission.name == expected_name
         problem = SAT3Problem()
 
         # Sparse 5-variable instance with 1 clause (variables 4 and 5 are isolated)
@@ -47,15 +47,17 @@ class TestExamples:
             n_vars=5,
             clauses=np.array([[1, -2, 3]], dtype=np.int32),
         )
-        system = compiler.compile(sparse)
+        system = submission.build(sparse)
         x0_arr = validate_system(system, problem, sparse)
         assert x0_arr.shape == (system.network.n_species,)
 
     def test_hill_walksat_rejected_when_custom_kinetics_disallowed(
         self, small_sat3_instance: SAT3Instance
     ) -> None:
-        compiler = load_compiler("examples/custom_kinetics_sat.py:HillWalkSATCompiler")
-        system = compiler.compile(small_sat3_instance)
+        submission = load_submission(
+            "examples/custom_kinetics_sat.py:HillWalkSATCompiler"
+        )
+        system = submission.build(small_sat3_instance)
         with pytest.raises(ValidationError, match="non-MassAction"):
             validate_system(
                 system,
@@ -65,7 +67,9 @@ class TestExamples:
             )
 
     def test_chemical_walksat_solves_known_sat_instance(self) -> None:
-        compiler = load_compiler("examples/chemical_walksat.py:ChemicalWalkSATCompiler")
+        submission = load_submission(
+            "examples/chemical_walksat.py:ChemicalWalkSATCompiler"
+        )
         inst = SAT3Instance(
             instance_id="easy_sat",
             n_vars=4,
@@ -76,7 +80,7 @@ class TestExamples:
         )
         suite = BenchmarkSuite(name="easy", problem_name="3sat", instances=(inst,))
         report = evaluate_submission(
-            compiler=compiler,
+            submission=submission,
             problem=SAT3Problem(),
             suite=suite,
             decoder=resolve_decoder("final_majority"),
@@ -87,7 +91,9 @@ class TestExamples:
     def test_custom_decoders_and_hill_walksat_end_to_end(
         self, small_sat3_instance: SAT3Instance
     ) -> None:
-        compiler = load_compiler("examples/custom_kinetics_sat.py:HillWalkSATCompiler")
+        submission = load_submission(
+            "examples/custom_kinetics_sat.py:HillWalkSATCompiler"
+        )
         suite = BenchmarkSuite(
             name="hill_suite",
             problem_name="3sat",
@@ -102,7 +108,7 @@ class TestExamples:
         assert isinstance(ens_dec, SoftToHardDecoder)
         assert ens_dec.name == "ensemble_mean+threshold"
         rep_ens = evaluate_submission(
-            compiler, SAT3Problem(), suite, ens_dec, sim_config=sim_cfg
+            submission, SAT3Problem(), suite, ens_dec, sim_config=sim_cfg
         )
         assert rep_ens.instance_reports[0].n_assignments == 1
 
@@ -111,7 +117,7 @@ class TestExamples:
         )
         assert tail_hard.requires_trajectory is True
         rep_tail = evaluate_submission(
-            compiler, SAT3Problem(), suite, tail_hard, sim_config=sim_cfg
+            submission, SAT3Problem(), suite, tail_hard, sim_config=sim_cfg
         )
         assert rep_tail.instance_reports[0].n_assignments == 4
         assert rep_tail.instance_reports[0].sim_stats.mean_steps is not None

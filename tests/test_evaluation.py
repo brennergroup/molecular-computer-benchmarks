@@ -17,8 +17,12 @@ from mcb.decoding.binary import (
     TailMeanRatioSoftDecoder,
 )
 from mcb.decoding.registry import resolve_decoder
-from mcb.evaluation.benchmark import evaluate_submission
-from mcb.evaluation.metrics import build_instance_report, compute_tts99
+from mcb.evaluation.benchmark import evaluate_results, evaluate_submission
+from mcb.evaluation.metrics import (
+    build_benchmark_report,
+    build_instance_report,
+    compute_tts99,
+)
 from mcb.io.serialization import (
     load_report_dict,
     load_sat3_suite,
@@ -82,7 +86,7 @@ class TestEndToEndEvaluation:
 
         # 1. Hard decoder (multi-instance suite)
         rep_hard = evaluate_submission(
-            compiler=toy_mass_action_compiler,
+            submission=toy_mass_action_compiler,
             problem=sat3_problem,
             suite=small_sat3_suite,
             decoder=FinalMajorityDecoder(),
@@ -96,7 +100,7 @@ class TestEndToEndEvaluation:
         # 2. Soft + threshold
         dec_thresh = resolve_decoder("final_ratio", discretizer="threshold")
         rep_thresh = evaluate_submission(
-            compiler=toy_custom_kinetics_compiler,
+            submission=toy_custom_kinetics_compiler,
             problem=sat3_problem,
             suite=single_suite,
             decoder=dec_thresh,
@@ -109,7 +113,7 @@ class TestEndToEndEvaluation:
         dec_samp = resolve_decoder("tail_mean_ratio", discretizer="sample", n_samples=3)
         assert dec_samp.requires_trajectory is True
         rep_samp = evaluate_submission(
-            compiler=toy_mass_action_compiler,
+            submission=toy_mass_action_compiler,
             problem=sat3_problem,
             suite=single_suite,
             decoder=dec_samp,
@@ -124,7 +128,7 @@ class TestEndToEndEvaluation:
 
         # 4. Custom ensemble decoder (replicate_ids=None)
         rep_ens = evaluate_submission(
-            compiler=toy_mass_action_compiler,
+            submission=toy_mass_action_compiler,
             problem=sat3_problem,
             suite=single_suite,
             decoder=_EnsembleMeanDecoder(),
@@ -204,7 +208,7 @@ class TestAbstentionAndTTS99:
             instances=(small_sat3_instance,),
         )
         report = evaluate_submission(
-            compiler=dead_network_compiler,
+            submission=dead_network_compiler,
             problem=sat3_problem,
             suite=suite,
             decoder=FinalMajorityDecoder(tie_policy="invalid"),
@@ -356,7 +360,7 @@ class TestRNGIndependenceAndSerialization:
             assert np.array_equal(orig.clauses, loaded.clauses)
 
         report = evaluate_submission(
-            compiler=toy_mass_action_compiler,
+            submission=toy_mass_action_compiler,
             problem=sat3_problem,
             suite=loaded_suite,
             decoder=FinalMajorityDecoder(),
@@ -373,6 +377,135 @@ class TestRNGIndependenceAndSerialization:
         assert report_dict["decoder_name"] == "final_majority"
         assert len(report_dict["instance_reports"]) == len(small_sat3_suite.instances)
         assert report_dict["summary"]["n_instances"] == len(small_sat3_suite.instances)
+
+    def test_decoupled_evaluate_results_network_submission_and_multi_decoder(
+        self,
+        sat3_problem: SAT3Problem,
+        small_sat3_instance: SAT3Instance,
+    ) -> None:
+        from mcb.simulation.runner import simulate_system
+        from mcb.submissions import NetworkSubmission
+        from mcb.validation.checks import validate_system
+        from tests.fixtures_submissions import make_simple_binary_network
+
+        # 1. Decoupled simulate_system + evaluate_results (with and without sim_stats)
+        net, readout = make_simple_binary_network(
+            n_vars=small_sat3_instance.n_vars, k_true=5.0, k_false=1.0
+        )
+        net_sub = NetworkSubmission(
+            network=net,
+            readout=readout,
+            x0=lambda inst: {sp: float(inst.n_vars) for sp in net.species},
+            name="trained_fixed_net",
+        )
+        suite = BenchmarkSuite(
+            name="decoupled_suite",
+            problem_name="3sat",
+            instances=(small_sat3_instance,),
+        )
+        sim_cfg = SimConfig(
+            T=3.0, max_steps=40, n_replicates=4, sim_seed=7, save_trajectory=True
+        )
+        dec_final = FinalMajorityDecoder()
+        dec_tail = resolve_decoder("tail_mean_ratio", discretizer="sample", n_samples=2)
+
+        system = net_sub.build(small_sat3_instance)
+        validate_system(system, sat3_problem, small_sat3_instance)
+        results, sim_stats = simulate_system(system, sim_cfg)
+
+        rep_from_results = evaluate_results(
+            results,
+            system.readout,
+            sat3_problem,
+            small_sat3_instance,
+            dec_final,
+            sim_cfg,
+            sim_stats,
+            decode_seed=5,
+        )
+        rep_fallback = evaluate_results(
+            results,
+            system.readout,
+            sat3_problem,
+            small_sat3_instance,
+            dec_final,
+            sim_cfg,
+            decode_seed=5,
+        )
+        assert rep_fallback.solve_rate == rep_from_results.solve_rate
+        assert rep_fallback.sim_stats.wall_time_s == 0.0
+        assert rep_fallback.sim_stats.n_replicates == sim_cfg.n_replicates
+
+        bench_manual = build_benchmark_report(
+            [rep_from_results],
+            problem_name=sat3_problem.name,
+            suite_name=suite.name,
+            submission_name=net_sub.name,
+            decoder_name=dec_final.name,
+            sim_config=sim_cfg,
+        )
+
+        # 2. Multi-decoder evaluate_submission on NetworkSubmission matches decoupled loop
+        reports_seq = evaluate_submission(
+            submission=net_sub,
+            problem=sat3_problem,
+            suite=suite,
+            decoder=[dec_final, dec_tail],
+            sim_config=sim_cfg,
+            decode_seed=5,
+        )
+        assert set(reports_seq) == {dec_final.name, dec_tail.name}
+        assert (
+            reports_seq[dec_final.name].summary["mean_solve_rate"]
+            == bench_manual.summary["mean_solve_rate"]
+        )
+        assert (
+            reports_seq[dec_tail.name].instance_reports[0].sim_stats.mean_steps
+            is not None
+        )
+
+        reports_map = evaluate_submission(
+            submission=net_sub,
+            problem=sat3_problem,
+            suite=suite,
+            decoder={"a": dec_final, "b": dec_final},
+            sim_config=sim_cfg,
+            decode_seed=5,
+        )
+        assert set(reports_map) == {"a", "b"}
+        assert (
+            reports_map["a"].summary["mean_solve_rate"]
+            == reports_map["b"].summary["mean_solve_rate"]
+        )
+
+        # 3. Trajectory decoder fails fast on endpoint-only results
+        fast_cfg = SimConfig(T=2.0, max_steps=40, n_replicates=4, sim_seed=7)
+        fast_res, fast_stats = simulate_system(system, fast_cfg)
+        with pytest.raises(ValueError, match="requires full trajectories"):
+            evaluate_results(
+                fast_res,
+                system.readout,
+                sat3_problem,
+                small_sat3_instance,
+                dec_tail,
+                fast_cfg,
+                fast_stats,
+            )
+
+        # 4. Multi-decoder validation errors
+        with pytest.raises(ValueError, match="must not be empty"):
+            evaluate_submission(net_sub, sat3_problem, suite, [])
+        with pytest.raises(ValueError, match="must not be empty"):
+            evaluate_submission(net_sub, sat3_problem, suite, {})
+        with pytest.raises(ValueError, match="Duplicate decoder name"):
+            evaluate_submission(net_sub, sat3_problem, suite, [dec_final, dec_final])
+        with pytest.raises(TypeError, match="SoftDecoder"):
+            evaluate_submission(
+                net_sub,
+                sat3_problem,
+                suite,
+                [FinalRatioSoftDecoder()],  # type: ignore[list-item]
+            )
 
     def test_evaluation_and_serialization_validation_guards(
         self,

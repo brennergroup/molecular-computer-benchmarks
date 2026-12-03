@@ -24,7 +24,7 @@ from mcb.problems.sat3 import (
     generate_random_3sat_instance,
 )
 from mcb.simulation.runner import simulate_system
-from mcb.submissions.base import CRNCompiler
+from mcb.submissions.base import Submission
 from mcb.types import (
     BatchEvaluation,
     DecodedBatch,
@@ -192,8 +192,8 @@ def _simulate_binary_fixture(
     return instance, readout, results, sim_cfg, sim_stats
 
 
-def check_compiler_contract(
-    compiler: CRNCompiler[Any, Any],
+def check_submission_contract(
+    submission: Submission[Any, Any],
     problem: Problem[Any, Any, Any] | None = None,
     instance: ProblemInstance | None = None,
     validation_config: ValidationConfig | None = None,
@@ -201,16 +201,16 @@ def check_compiler_contract(
     run_simulation: bool = True,
     sim_config: SimConfig | None = None,
 ) -> MolecularSystem[Any]:
-    """Verify that ``compiler`` obeys the :class:`mcb.CRNCompiler` contract."""
+    """Verify that ``submission`` obeys the :class:`mcb.Submission` contract."""
     if (problem is None) != (instance is None):
         raise ValueError(
             "Provide both 'problem' and 'instance', or neither to use the default 3-SAT fixture"
         )
-    if not isinstance(compiler, CRNCompiler):
+    if not isinstance(submission, Submission):
         raise ContractError(
-            f"Expected compiler to subclass CRNCompiler, got {type(compiler).__name__}"
+            f"Expected submission to subclass Submission, got {type(submission).__name__}"
         )
-    _require_nonempty_str(getattr(compiler, "name", None), "compiler.name")
+    _require_nonempty_str(getattr(submission, "name", None), "submission.name")
 
     target_problem: Problem[Any, Any, Any] = (
         problem if problem is not None else SAT3Problem()
@@ -220,10 +220,10 @@ def check_compiler_contract(
     )
     val_cfg = validation_config if validation_config is not None else ValidationConfig()
 
-    system = compiler.compile(target_instance)
+    system = submission.build(target_instance)
     if not isinstance(system, MolecularSystem):
         raise ContractError(
-            f"compiler.compile must return MolecularSystem, got {type(system).__name__}"
+            f"submission.build must return MolecularSystem, got {type(system).__name__}"
         )
     if not isinstance(system.readout, ReadoutSpec):
         raise ContractError(
@@ -802,9 +802,9 @@ def check_problem_contract(
 
 __all__ = [
     "ContractError",
-    "check_compiler_contract",
     "check_decoder_contract",
     "check_discretizer_contract",
     "check_problem_contract",
     "check_soft_decoder_contract",
+    "check_submission_contract",
 ]

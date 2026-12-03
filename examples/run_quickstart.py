@@ -83,9 +83,9 @@ def main(argv: list[str] | None = None) -> int:
     print(header)
     print("-" * len(header))
 
-    for compiler, decoder in runs:
+    for submission, decoder in runs:
         report = evaluate_submission(
-            compiler=compiler,
+            submission=submission,
             problem=problem,
             suite=suite,
             decoder=decoder,

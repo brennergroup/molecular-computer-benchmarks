@@ -183,7 +183,7 @@ class TestSoftDecodersAndDiscretizers:
         assert decoder.requires_trajectory is True
 
         # 1. Active trajectory with save_propensities=False (verifies time_kernel_bw=0)
-        sys_active = toy_mass_action_compiler.compile(small_sat3_instance)
+        sys_active = toy_mass_action_compiler.build(small_sat3_instance)
         x0_active = validate_system(sys_active, sat3_problem, small_sat3_instance)
         cfg = SimConfig(
             T=5.0,
@@ -219,7 +219,7 @@ class TestSoftDecodersAndDiscretizers:
         assert np.allclose(probs_abs, 1.0)
 
         # 3. Dead trajectory: t[:, -1] == 0.0, initial counts (5, 5) -> 0.5
-        sys_dead = dead_network_compiler.compile(small_sat3_instance)
+        sys_dead = dead_network_compiler.build(small_sat3_instance)
         x0_dead = validate_system(sys_dead, sat3_problem, small_sat3_instance)
         res_dead, _ = simulate_system(
             sys_dead.network,

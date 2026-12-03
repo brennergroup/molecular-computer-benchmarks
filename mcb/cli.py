@@ -16,7 +16,7 @@ from mcb.evaluation.benchmark import evaluate_submission
 from mcb.io.serialization import load_sat3_suite, save_report, save_sat3_suite
 from mcb.problems.base import BenchmarkSuite, Problem
 from mcb.problems.sat3 import SAT3Problem, generate_random_3sat_suite
-from mcb.submissions.base import load_compiler
+from mcb.submissions.base import load_submission
 from mcb.types import BenchmarkReport, SimConfig, ValidationConfig
 from mcb.validation.checks import ValidationError, validate_system
 
@@ -173,7 +173,7 @@ def _print_eval_summary(
 
 def _cmd_eval(args: argparse.Namespace) -> int:
     problem, suite = _resolve_problem_and_suite(args)
-    compiler = load_compiler(args.submission)
+    submission = load_submission(args.submission)
     decoder = resolve_decoder(
         args.decoder,
         args.discretizer,
@@ -193,7 +193,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     validation_config = _build_validation_config(args)
 
     report = evaluate_submission(
-        compiler=compiler,
+        submission=submission,
         problem=problem,
         suite=suite,
         decoder=decoder,
@@ -213,12 +213,12 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
 def _cmd_validate(args: argparse.Namespace) -> int:
     problem, suite = _resolve_problem_and_suite(args)
-    compiler = load_compiler(args.submission)
+    submission = load_submission(args.submission)
     validation_config = _build_validation_config(args)
 
     rows: list[tuple[str, int, int, float, int]] = []
     for instance in suite.instances:
-        system = compiler.compile(instance)
+        system = submission.build(instance)
         x0_arr = validate_system(system, problem, instance, validation_config)
         reactant_orders = np.asarray(system.network.reactant_matrix).sum(axis=0)
         rows.append(
@@ -233,7 +233,7 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 
     print(
         f"Validated {len(rows)} instance(s) for submission "
-        f"{compiler.name!r} on suite {suite.name!r}:"
+        f"{submission.name!r} on suite {suite.name!r}:"
     )
     header = (
         f"{'instance_id':<16} {'n_species':>10} {'n_reactions':>12} "

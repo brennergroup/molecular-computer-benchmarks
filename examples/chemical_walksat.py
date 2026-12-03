@@ -12,11 +12,11 @@ from __future__ import annotations
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
-from mcb.submissions.base import CRNCompiler
+from mcb.submissions.base import Submission
 from mcb.types import MolecularSystem
 
 
-class ChemicalWalkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
+class ChemicalWalkSATCompiler(Submission[SAT3Instance, SAT3Readout]):
     """Pure MassAction trimolecular chemical WalkSAT CRN compiler."""
 
     def __init__(
@@ -33,7 +33,7 @@ class ChemicalWalkSATCompiler(CRNCompiler[SAT3Instance, SAT3Readout]):
         self.k_noise = float(k_noise)
         self.name = name
 
-    def compile(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
+    def build(self, instance: SAT3Instance) -> MolecularSystem[SAT3Readout]:
         """Compile a 3-SAT instance into clause-violation flip reactions."""
         pairs = tuple((f"x{i}_T", f"x{i}_F") for i in range(1, instance.n_vars + 1))
         reactions: list[stx.Reaction] = []

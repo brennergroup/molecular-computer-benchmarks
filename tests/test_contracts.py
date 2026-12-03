@@ -42,14 +42,19 @@ from mcb.problems import (
     SAT3Readout,
     generate_random_3sat_suite,
 )
-from mcb.submissions import CRNCompiler, FunctionCompiler, load_compiler
+from mcb.submissions import (
+    FunctionSubmission,
+    NetworkSubmission,
+    Submission,
+    load_submission,
+)
 from mcb.testing import (
     ContractError,
-    check_compiler_contract,
     check_decoder_contract,
     check_discretizer_contract,
     check_problem_contract,
     check_soft_decoder_contract,
+    check_submission_contract,
 )
 from mcb.types import (
     BatchEvaluation,
@@ -70,7 +75,7 @@ class TestABCBlueprints:
     """Incomplete ABC subclasses cannot be instantiated directly."""
 
     def test_incomplete_abcs_raise_type_error(self) -> None:
-        class BadCompiler(CRNCompiler[Any, Any]):
+        class BadSubmission(Submission[Any, Any]):
             name = "bad"
 
         class BadProblem(Problem[Any, Any, Any]):
@@ -96,7 +101,7 @@ class TestABCBlueprints:
             name = "bad"
 
         for cls in (
-            BadCompiler,
+            BadSubmission,
             BadProblem,
             BadInstance,
             BadReadout,
@@ -174,23 +179,23 @@ class TestConfigAndBoundaryValidation:
         decoder = FinalMajorityDecoder()
 
         # Duck-typed non-ABC objects must be rejected fail-fast
-        class DuckCompiler:
+        class DuckSubmission:
             name = "duck"
 
-            def compile(self, instance):
-                return compiler.compile(instance)
+            def build(self, instance):
+                return compiler.build(instance)
 
-        with pytest.raises(TypeError, match="CRNCompiler"):
-            evaluate_submission(DuckCompiler(), problem, suite, decoder)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="Submission"):
+            evaluate_submission(DuckSubmission(), problem, suite, decoder)  # type: ignore[arg-type]
 
-        with pytest.raises(TypeError, match="FunctionCompiler"):
+        with pytest.raises(TypeError, match="FunctionSubmission"):
             evaluate_submission(
-                lambda inst: compiler.compile(inst), problem, suite, decoder
+                lambda inst: compiler.build(inst), problem, suite, decoder
             )  # type: ignore[arg-type]
 
-        # FunctionCompiler works as expected
-        fn_compiler = FunctionCompiler(compiler.compile, name="fn_wrapped")
-        assert isinstance(fn_compiler, CRNCompiler)
+        # FunctionSubmission works as expected
+        fn_submission = FunctionSubmission(compiler.build, name="fn_wrapped")
+        assert isinstance(fn_submission, Submission)
 
         # Passing SoftDecoder directly hints with_discretizer / SoftToHardDecoder
         with pytest.raises(TypeError, match="with_discretizer"):
@@ -269,7 +274,7 @@ class TestConfigAndBoundaryValidation:
             )
 
         # validate_system rejects non-ReadoutSpec readout
-        sys_ok = ToyMassActionSATCompiler().compile(inst)
+        sys_ok = ToyMassActionSATCompiler().build(inst)
         bad_sys = MolecularSystem(network=sys_ok.network, x0=sys_ok.x0, readout="bad")
         with pytest.raises(ValidationError, match="ReadoutSpec"):
             validate_system(bad_sys, SAT3Problem(), inst)
@@ -281,7 +286,7 @@ class TestConfigAndBoundaryValidation:
         mod_file.write_text(
             """
 from mcb.problems.sat3 import SAT3Readout
-from mcb.submissions import CRNCompiler
+from mcb.submissions import Submission
 from mcb.types import MolecularSystem
 import stochastix as stx
 
@@ -291,9 +296,9 @@ class DuckDecoder:
     def decode(self, results, readout, *, key=None, T=None):
         pass
 
-class BlankNameCompiler(CRNCompiler):
+class BlankNameSubmission(Submission):
     name = "   "
-    def compile(self, instance):
+    def build(self, instance):
         net = stx.ReactionNetwork([stx.Reaction("x1_T -> x1_F", stx.kinetics.MassAction(1.0))])
         return MolecularSystem(net, {"x1_T": 1.0, "x1_F": 1.0}, SAT3Readout((("x1_T", "x1_F"),)))
 """,
@@ -302,27 +307,62 @@ class BlankNameCompiler(CRNCompiler):
         with pytest.raises(TypeError, match="must subclass Decoder or SoftDecoder"):
             resolve_decoder(f"{mod_file}:DuckDecoder")
         with pytest.raises(ValueError, match="non-empty string"):
-            load_compiler(f"{mod_file}:BlankNameCompiler")
+            load_submission(f"{mod_file}:BlankNameSubmission")
 
 
 class TestBuiltinsAndExamplesPassContracts:
     """All built-in and example classes pass the mcb.testing contract suite."""
 
-    def test_compilers_pass_contract(self) -> None:
-        for compiler, run_sim in (
+    def test_submissions_pass_contract(self) -> None:
+        from tests.fixtures_submissions import make_simple_binary_network
+
+        fixed_net, fixed_readout = make_simple_binary_network(n_vars=4)
+        fixed_x0_static = dict.fromkeys(fixed_net.species, 2.0)
+        net_sub_callable = NetworkSubmission(
+            fixed_net,
+            fixed_readout,
+            lambda inst: {sp: float(inst.n_vars) for sp in fixed_net.species},
+            name="fixed_callable",
+        )
+        net_sub_static = NetworkSubmission(
+            fixed_net,
+            fixed_readout,
+            fixed_x0_static,
+            name="fixed_static",
+        )
+
+        for submission, run_sim in (
             (ToyMassActionSATCompiler(), True),
             (ChemicalWalkSATCompiler(), True),
             (RandomWalkSATCompiler(), False),
             (HillWalkSATCompiler(), False),
             (
-                FunctionCompiler(
-                    ToyMassActionSATCompiler().compile, name="wrapped_toy"
+                FunctionSubmission(
+                    ToyMassActionSATCompiler().build, name="wrapped_toy"
                 ),
                 False,
             ),
+            (net_sub_callable, False),
+            (net_sub_static, False),
         ):
-            system = check_compiler_contract(compiler, run_simulation=run_sim)
+            system = check_submission_contract(submission, run_simulation=run_sim)
             assert isinstance(system, MolecularSystem)
+
+        # NetworkSubmission constructor validation guards
+        with pytest.raises(ValueError, match="non-empty string"):
+            NetworkSubmission(fixed_net, fixed_readout, fixed_x0_static, name=" ")
+        with pytest.raises(TypeError, match="ReactionNetwork"):
+            NetworkSubmission("bad_net", fixed_readout, fixed_x0_static, name="x")  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="ReadoutSpec"):
+            NetworkSubmission(fixed_net, "bad_ro", fixed_x0_static, name="x")  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="metadata"):
+            NetworkSubmission(
+                fixed_net,
+                fixed_readout,
+                fixed_x0_static,
+                name="x",
+                metadata="bad",  # type: ignore[arg-type]
+            )
 
     def test_decoders_pass_contract(self) -> None:
         for decoder in (
@@ -362,16 +402,16 @@ class TestBuiltinsAndExamplesPassContracts:
             3,
             np.array([[1, 2, 3], [-1, 2, -3]], dtype=np.int32),
         )
-        system = ToyMassActionSATCompiler().compile(inst)
+        system = ToyMassActionSATCompiler().build(inst)
         check_problem_contract(problem, inst, system)
 
 
 class TestBrokenComponentsFailContracts:
     """Deliberately flawed components raise ContractError with clear diagnostics."""
 
-    def test_broken_compiler_raises_contract_error(self) -> None:
+    def test_broken_submission_raises_contract_error(self) -> None:
         with pytest.raises(ContractError):
-            check_compiler_contract(InvalidNegativeX0SATCompiler())
+            check_submission_contract(InvalidNegativeX0SATCompiler())
 
     def test_broken_decoder_cases_raise_contract_error(self) -> None:
         # 1. Wrong requires_trajectory=False for a decoder that needs >2 trajectory points
@@ -461,7 +501,7 @@ class TestBrokenComponentsFailContracts:
 
         base_problem = SAT3Problem()
         inst_ok = SAT3Instance("ok", 3, np.array([[1, 2, 3]], dtype=np.int32))
-        system = ToyMassActionSATCompiler().compile(inst_ok)
+        system = ToyMassActionSATCompiler().build(inst_ok)
 
         with pytest.raises(ContractError, match="JSON-serializable"):
             check_problem_contract(base_problem, BadMetadataInstance(), system)
@@ -509,7 +549,7 @@ class TestBrokenComponentsFailContracts:
         decoded = check_decoder_contract(ArrayMetadataDecoder())
         assert "weights" in decoded.metadata
 
-        # 2. Non-tuple or unknown species in ReadoutSpec.species_names() fails check_compiler_contract.
+        # 2. Non-tuple or unknown species in ReadoutSpec.species_names() fails check_submission_contract.
         class BadReadout(ReadoutSpec):
             def __init__(self, names: Any) -> None:
                 self._names = names
@@ -517,13 +557,13 @@ class TestBrokenComponentsFailContracts:
             def species_names(self) -> Any:
                 return self._names
 
-        class BadReadoutCompiler(CRNCompiler[SAT3Instance, ReadoutSpec]):
+        class BadReadoutSubmission(Submission[SAT3Instance, ReadoutSpec]):
             name = "bad_readout"
 
             def __init__(self, names: Any) -> None:
                 self._names = names
 
-            def compile(self, instance: SAT3Instance) -> MolecularSystem[ReadoutSpec]:
+            def build(self, instance: SAT3Instance) -> MolecularSystem[ReadoutSpec]:
                 del instance
                 net = stx.ReactionNetwork(
                     [stx.Reaction("x1_T -> x1_F", stx.kinetics.MassAction(1.0))]
@@ -552,16 +592,16 @@ class TestBrokenComponentsFailContracts:
         permissive = PermissiveProblem()
 
         with pytest.raises(ContractError, match="tuple\\[str, \\.\\.\\.\\]"):
-            check_compiler_contract(
-                BadReadoutCompiler(["x1_T"]),
+            check_submission_contract(
+                BadReadoutSubmission(["x1_T"]),
                 problem=permissive,
                 instance=inst_ok,
                 run_simulation=False,
             )
 
         with pytest.raises(ContractError, match="unknown network species"):
-            check_compiler_contract(
-                BadReadoutCompiler(("x1_T", "missing_species")),
+            check_submission_contract(
+                BadReadoutSubmission(("x1_T", "missing_species")),
                 problem=permissive,
                 instance=inst_ok,
                 run_simulation=False,
@@ -641,7 +681,7 @@ class TestBrokenComponentsFailContracts:
                     extra={"metric": jnp.ones(extra_len, dtype=jnp.int32)},
                 )
 
-        system = ToyMassActionSATCompiler().compile(inst_ok)
+        system = ToyMassActionSATCompiler().build(inst_ok)
         with pytest.raises(ContractError, match="Empty BatchEvaluation.extra"):
             check_problem_contract(BadEmptyExtraProblem(), inst_ok, system)
 
