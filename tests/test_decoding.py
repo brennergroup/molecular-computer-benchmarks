@@ -495,6 +495,11 @@ class CustomSoftDecoder(SoftDecoder):
         assert soft_tail.name == "tail_mean_categorical_ratio+categorical"
         assert soft_tail.requires_trajectory is True
 
+        with pytest.raises(ValueError, match="cannot be combined with categorical"):
+            resolve_decoder("final_ratio", discretizer="argmax")
+        with pytest.raises(ValueError, match="cannot be combined with binary"):
+            resolve_decoder("final_categorical_ratio", discretizer="threshold")
+
 
 class TestCategoricalReadoutAndDecoders:
     """Tests for OneHotReadout, FinalArgmaxDecoder, and categorical soft decoders."""

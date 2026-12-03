@@ -609,6 +609,53 @@ class TestCLIIntegration:
         assert rc_mismatch != 0
         assert "does not match" in err_mismatch
 
+        # --dry-run on eval suite reports inferred problem and decoder, and catches readout mismatches
+        rc_dry_ok, out_dry_ok, err_dry_ok = _run_mcb(
+            capsys,
+            "eval",
+            "suite",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--suite-file",
+            str(gc_suite_path),
+            "--dry-run",
+        )
+        assert rc_dry_ok == 0, err_dry_ok
+        assert "'graph_coloring' suite" in out_dry_ok
+        assert "decoder='final_argmax'" in out_dry_ok
+
+        rc_dry_bin, _, err_dry_bin = _run_mcb(
+            capsys,
+            "eval",
+            "graph_coloring",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionColoringCompiler",
+            "--n-vars",
+            "4",
+            "--n-colors",
+            "3",
+            "--decoder",
+            "final_majority",
+            "--dry-run",
+        )
+        assert rc_dry_bin != 0
+        assert "BinaryPairReadout" in err_dry_bin
+
+        rc_dry_cat, _, err_dry_cat = _run_mcb(
+            capsys,
+            "eval",
+            "3sat",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionSATCompiler",
+            "--n-vars",
+            "3",
+            "--decoder",
+            "final_argmax",
+            "--dry-run",
+        )
+        assert rc_dry_cat != 0
+        assert "CategoricalReadout" in err_dry_cat
+
     @pytest.mark.parametrize(
         "bad_argv",
         [

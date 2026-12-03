@@ -89,6 +89,15 @@ def list_decoders() -> list[DecoderInfo]:
     return list(_DECODER_REGISTRY.values())
 
 
+_BINARY_SOFT_DECODERS = (FinalRatioSoftDecoder, TailMeanRatioSoftDecoder)
+_CATEGORICAL_SOFT_DECODERS = (
+    FinalCategoricalRatioSoftDecoder,
+    TailMeanCategoricalRatioSoftDecoder,
+)
+_BINARY_DISCRETIZERS = (ThresholdDiscretizer, BernoulliSampler)
+_CATEGORICAL_DISCRETIZERS = (ArgmaxDiscretizer, CategoricalSampler)
+
+
 def make_discretizer(
     name: str,
     *,
@@ -160,6 +169,20 @@ def resolve_decoder(
             tie_policy=tie_policy,
             n_samples=n_samples,
         )
+        if isinstance(obj, _BINARY_SOFT_DECODERS) and isinstance(
+            disc, _CATEGORICAL_DISCRETIZERS
+        ):
+            raise ValueError(  # noqa: TRY004
+                f"Binary soft decoder {obj.name!r} cannot be combined with "
+                f"categorical discretizer {disc.name!r}"
+            )
+        if isinstance(obj, _CATEGORICAL_SOFT_DECODERS) and isinstance(
+            disc, _BINARY_DISCRETIZERS
+        ):
+            raise ValueError(  # noqa: TRY004
+                f"Categorical soft decoder {obj.name!r} cannot be combined with "
+                f"binary discretizer {disc.name!r}"
+            )
         return SoftToHardDecoder(obj, disc)
 
     if isinstance(obj, Decoder):

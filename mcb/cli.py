@@ -12,10 +12,26 @@ from typing import Any
 import jax.numpy as jnp
 import numpy as np
 
+from mcb.decoding.base import SoftToHardDecoder
+from mcb.decoding.binary import (
+    FinalMajorityDecoder,
+    FinalRatioSoftDecoder,
+    TailMeanRatioSoftDecoder,
+)
+from mcb.decoding.categorical import (
+    FinalArgmaxDecoder,
+    FinalCategoricalRatioSoftDecoder,
+    TailMeanCategoricalRatioSoftDecoder,
+)
 from mcb.decoding.registry import list_decoders, resolve_decoder
 from mcb.evaluation.benchmark import evaluate_submission
 from mcb.io.serialization import load_suite, save_report, save_suite
-from mcb.problems.base import BenchmarkSuite, Problem
+from mcb.problems.base import (
+    BenchmarkSuite,
+    BinaryPairReadout,
+    CategoricalReadout,
+    Problem,
+)
 from mcb.problems.graph_coloring import (
     GraphColoringProblem,
     generate_random_graph_coloring_suite,
@@ -231,50 +247,6 @@ def _add_suite_file_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_validation_args(
-    target: argparse.ArgumentParser | argparse._ArgumentGroup,
-) -> None:
-    target.add_argument(
-        "--disallow-custom-kinetics",
-        action="store_true",
-        help="Reject reactions whose kinetics are not stochastix.kinetics.MassAction.",
-    )
-    target.add_argument(
-        "--skip-propensity-check",
-        action="store_true",
-        help="Skip propensity sanity evaluation at x0 and x=0.",
-    )
-    target.add_argument(
-        "--require-integer-x0",
-        action="store_true",
-        help="Require all initial species counts x0 to be integer-valued.",
-    )
-    target.add_argument(
-        "--max-species",
-        type=int,
-        default=None,
-        help="Optional upper bound on reaction network species count.",
-    )
-    target.add_argument(
-        "--max-reactions",
-        type=int,
-        default=None,
-        help="Optional upper bound on reaction network reaction count.",
-    )
-    target.add_argument(
-        "--max-molecules",
-        type=float,
-        default=None,
-        help="Optional upper bound on total initial molecule count sum(x0).",
-    )
-    target.add_argument(
-        "--max-reaction-order",
-        type=int,
-        default=None,
-        help="Optional upper bound on reaction reactant order.",
-    )
-
-
 def _add_eval_args(
     parser: argparse.ArgumentParser,
     *,
@@ -371,7 +343,45 @@ def _add_eval_args(
         action="store_true",
         help="Build and validate systems, decoder, and configs without simulating.",
     )
-    _add_validation_args(val_group)
+    val_group.add_argument(
+        "--disallow-custom-kinetics",
+        action="store_true",
+        help="Reject reactions whose kinetics are not stochastix.kinetics.MassAction.",
+    )
+    val_group.add_argument(
+        "--skip-propensity-check",
+        action="store_true",
+        help="Skip propensity sanity evaluation at x0 and x=0.",
+    )
+    val_group.add_argument(
+        "--require-integer-x0",
+        action="store_true",
+        help="Require all initial species counts x0 to be integer-valued.",
+    )
+    val_group.add_argument(
+        "--max-species",
+        type=int,
+        default=None,
+        help="Optional upper bound on reaction network species count.",
+    )
+    val_group.add_argument(
+        "--max-reactions",
+        type=int,
+        default=None,
+        help="Optional upper bound on reaction network reaction count.",
+    )
+    val_group.add_argument(
+        "--max-molecules",
+        type=float,
+        default=None,
+        help="Optional upper bound on total initial molecule count sum(x0).",
+    )
+    val_group.add_argument(
+        "--max-reaction-order",
+        type=int,
+        default=None,
+        help="Optional upper bound on reaction reactant order.",
+    )
 
     out_group = parser.add_argument_group("Output")
     out_group.add_argument(
@@ -449,18 +459,46 @@ def _print_eval_summary(
         print(f"Saved report:        {saved_path}")
 
 
+def _validate_decoder_readout_compatibility(decoder: Any, readout: Any) -> None:
+    base = decoder.soft_decoder if isinstance(decoder, SoftToHardDecoder) else decoder
+    if isinstance(
+        base, (FinalMajorityDecoder, FinalRatioSoftDecoder, TailMeanRatioSoftDecoder)
+    ) and not isinstance(readout, BinaryPairReadout):
+        raise ValidationError(
+            f"Decoder {decoder.name!r} requires a BinaryPairReadout, "
+            f"got {type(readout).__name__}"
+        )
+    if isinstance(
+        base,
+        (
+            FinalArgmaxDecoder,
+            FinalCategoricalRatioSoftDecoder,
+            TailMeanCategoricalRatioSoftDecoder,
+        ),
+    ) and not isinstance(readout, CategoricalReadout):
+        raise ValidationError(
+            f"Decoder {decoder.name!r} requires a CategoricalReadout, "
+            f"got {type(readout).__name__}"
+        )
+
+
 def _run_dry_run(
     submission: Any,
     problem: Problem[Any, Any, Any],
     suite: BenchmarkSuite[Any],
+    decoder: Any,
     validation_config: ValidationConfig,
     *,
     quiet: bool,
 ) -> int:
+    if not isinstance(suite.name, str) or not suite.name.strip():
+        raise ValueError(f"suite.name must be a non-empty string, got {suite.name!r}")
+
     rows: list[tuple[str, int, int, float, int]] = []
     for instance in suite.instances:
         system = submission.build(instance)
         x0_arr = validate_system(system, problem, instance, validation_config)
+        _validate_decoder_readout_compatibility(decoder, system.readout)
         reactant_orders = np.asarray(system.network.reactant_matrix).sum(axis=0)
         rows.append(
             (
@@ -475,7 +513,8 @@ def _run_dry_run(
     if not quiet:
         print(
             f"Validated {len(rows)} instance(s) for submission "
-            f"{submission.name!r} on suite {suite.name!r}:"
+            f"{submission.name!r} on {problem.name!r} suite {suite.name!r} "
+            f"(decoder={decoder.name!r}):"
         )
         header = (
             f"{'instance_id':<16} {'n_species':>10} {'n_reactions':>12} "
@@ -517,6 +556,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             submission,
             problem,
             suite,
+            decoder,
             validation_config,
             quiet=args.quiet,
         )
@@ -647,7 +687,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         TypeError,
         KeyError,
         OSError,
-        FileNotFoundError,
         ImportError,
         AttributeError,
     ) as exc:

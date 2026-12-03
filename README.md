@@ -39,7 +39,7 @@ decoder = mcb.FinalMajorityDecoder()
 #     mcb.BernoulliSampler(n_samples=4),
 # )
 # Or pass multiple decoders to evaluate on the same simulations:
-# reports = mcb.evaluate_submission(..., decoder=[decoder, mcb.TailMeanRatioSoftDecoder().with_discretizer(mcb.ArgmaxDiscretizer())])
+# reports = mcb.evaluate_submission(..., decoder=[decoder, mcb.TailMeanRatioSoftDecoder().with_discretizer(mcb.ThresholdDiscretizer())])
 
 # 3. Evaluate a Submission (compiler, trained NetworkSubmission, or FunctionSubmission(fn))
 report = mcb.evaluate_submission(
@@ -131,7 +131,7 @@ Subclass the `mcb` abstract base classes and verify them with the built-in contr
 
 - **Submissions:** subclass `mcb.Submission` (or use `mcb.NetworkSubmission` / `mcb.FunctionSubmission(fn)`) and check with `mcb.check_submission_contract(submission)`.
 - **Decoders & Discretizers:** subclass `mcb.Decoder`, `mcb.SoftDecoder` (compose via `soft_dec.with_discretizer(disc)`), or `mcb.Discretizer` and check with `mcb.check_decoder_contract`, `mcb.check_soft_decoder_contract`, or `mcb.check_discretizer_contract`.
-- **Problems & Readouts:** subclass `mcb.Problem`, `mcb.ProblemInstance`, and `mcb.ReadoutSpec` (or `mcb.BinaryPairReadout`) and check with `mcb.check_problem_contract(problem, instance, system)`.
+- **Problems & Readouts:** subclass `mcb.Problem`, `mcb.ProblemInstance`, and `mcb.ReadoutSpec` (or `mcb.BinaryPairReadout` / `mcb.CategoricalReadout`) and check with `mcb.check_problem_contract(problem, instance, system)`.
 
 ```python
 import mcb
