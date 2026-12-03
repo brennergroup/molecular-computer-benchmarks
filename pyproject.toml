@@ -34,4 +34,4 @@ testpaths = ["tests"]
 
 [tool.ruff]
 target-version = "py312"
-extend-exclude = ["dev-docs"]
+extend-exclude = ["docs"]

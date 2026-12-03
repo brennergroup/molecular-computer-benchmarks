@@ -9,6 +9,15 @@ uv sync --extra cuda12   # CUDA 12 GPU + CPU environment (recommended)
 # or: uv sync            # CPU-only environment
 ```
 
+## Documentation
+
+High-level orientation guides (for humans and coding agents) live in [`docs/`](docs/README.md):
+
+- [Overview & Package Layout](docs/README.md)
+- [Architecture & Invariants](docs/architecture.md)
+- [Core Abstractions & Extension Points](docs/abstractions.md)
+- [Major Workflows](docs/workflows.md)
+
 ## Quickstart: Python API vs. Equivalent CLI
 
 Both interfaces run the exact same pipeline (build → validate → simulate → decode → evaluate → JSON report) and produce identical results for the same seeds.
