@@ -10,7 +10,9 @@ from examples.chemical_walksat import ChemicalWalkSATCompiler
 
 suite = mcb.generate_random_3sat_suite(n_vars=5, alpha=3.0, n_instances=5, seed=0)
 dec_final = mcb.FinalMajorityDecoder()
-dec_tail = mcb.TailMeanRatioSoftDecoder().with_discretizer(mcb.BernoulliSampler(n_samples=4))
+dec_tail = mcb.TailMeanRatioSoftDecoder().with_discretizer(
+    mcb.BernoulliSampler(n_samples=4)
+)
 
 reports = mcb.evaluate_submission(
     submission=ChemicalWalkSATCompiler(),
@@ -48,7 +50,9 @@ For a single problem instance without a `Submission` or `BenchmarkSuite`, constr
 To inspect raw `stx.SimulationResults` (e.g., compute entropy production rate, plot trajectories, or iterate over decoders interactively), call `simulate_system` and `evaluate_results` directly:
 
 ```python
-cfg = mcb.SimConfig(T=30.0, max_steps=500, n_replicates=16, save_trajectory=True, save_propensities=True)
+cfg = mcb.SimConfig(
+    T=30.0, max_steps=500, n_replicates=16, save_trajectory=True, save_propensities=True
+)
 system = submission.build(instance)  # or MolecularSystem(trained_net, x0, readout)
 mcb.validate_system(system, problem, instance)
 
@@ -56,7 +60,9 @@ results, sim_stats = mcb.simulate_system(system, cfg)
 # Custom observables on raw stochastix arrays: results.x, results.t, results.reactions, results.propensities
 # epr = compute_epr(system.network, results)
 
-rep = mcb.evaluate_results(results, system.readout, problem, instance, dec_final, cfg, sim_stats)
+rep = mcb.evaluate_results(
+    results, system.readout, problem, instance, dec_final, cfg, sim_stats
+)
 # When looping manually across a suite, assemble a BenchmarkReport via:
 # bench = mcb.build_benchmark_report(instance_reports, problem_name=..., suite_name=..., submission_name=..., decoder_name=..., sim_config=cfg)
 ```
