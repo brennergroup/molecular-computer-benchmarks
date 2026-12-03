@@ -83,6 +83,11 @@ def _add_3sat_args(parser: argparse.ArgumentParser) -> None:
         default=4.26,
         help="Clause-to-variable ratio (default: 4.26).",
     )
+    parser.add_argument(
+        "--planted",
+        action="store_true",
+        help="Generate planted (guaranteed-satisfiable) random 3-SAT instances.",
+    )
 
 
 def _add_3xorsat_args(parser: argparse.ArgumentParser) -> None:
@@ -90,13 +95,13 @@ def _add_3xorsat_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--alpha",
         type=float,
-        default=0.9,
-        help="Clause-to-variable ratio (default: 0.9).",
+        default=0.75,
+        help="Clause-to-variable ratio (default: 0.75).",
     )
     parser.add_argument(
-        "--unplanted",
+        "--planted",
         action="store_true",
-        help="Generate unplanted random 3-XORSAT instances.",
+        help="Generate planted (guaranteed-satisfiable) random 3-XORSAT instances.",
     )
 
 
@@ -128,16 +133,23 @@ def _add_graph_coloring_args(parser: argparse.ArgumentParser) -> None:
         default=3,
         help="Number of colors k (default: 3).",
     )
-    parser.add_argument(
+    density_group = parser.add_mutually_exclusive_group()
+    density_group.add_argument(
+        "--avg-degree",
+        type=float,
+        default=None,
+        help="Target average vertex degree for random graphs (default: 3.5 when --edge-prob is not set).",
+    )
+    density_group.add_argument(
         "--edge-prob",
         type=float,
-        default=0.5,
-        help="Edge probability for random graphs (default: 0.5).",
+        default=None,
+        help="Optional explicit Erdős-Rényi edge probability overriding --avg-degree.",
     )
     parser.add_argument(
-        "--unplanted",
+        "--planted",
         action="store_true",
-        help="Generate unplanted random Graph Coloring instances.",
+        help="Generate planted (guaranteed k-colorable) random Graph Coloring instances.",
     )
 
 
@@ -147,6 +159,7 @@ def _gen_3sat(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[Any]
         alpha=args.alpha,
         n_instances=args.n_instances,
         seed=args.suite_seed,
+        planted=args.planted,
         name=name,
     )
 
@@ -157,7 +170,7 @@ def _gen_3xorsat(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[A
         alpha=args.alpha,
         n_instances=args.n_instances,
         seed=args.suite_seed,
-        planted=not args.unplanted,
+        planted=args.planted,
         name=name,
     )
 
@@ -180,10 +193,11 @@ def _gen_graph_coloring(
     return generate_random_graph_coloring_suite(
         n_vars=args.n_vars,
         n_colors=args.n_colors,
-        edge_prob=args.edge_prob,
+        avg_degree=args.avg_degree,
         n_instances=args.n_instances,
         seed=args.suite_seed,
-        planted=not args.unplanted,
+        edge_prob=args.edge_prob,
+        planted=args.planted,
         name=name,
     )
 

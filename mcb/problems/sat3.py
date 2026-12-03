@@ -254,23 +254,77 @@ class SAT3Problem(Problem[SAT3Instance, jax.Array, DualRailReadout]):
         )
 
 
+_SAT_SIGN_PATTERNS = np.array(
+    [
+        [-1, -1, 1],
+        [-1, 1, -1],
+        [1, -1, -1],
+        [-1, 1, 1],
+        [1, -1, 1],
+        [1, 1, -1],
+        [1, 1, 1],
+    ],
+    dtype=np.int32,
+)
+
+# Zero-bias ("hard") planted 3-SAT (Barthel et al. 2002):
+# p1 + 2*p2 + 3*p3 = 3/2 cancels single-variable literal-polarity bias, while
+# p3 > 0 breaks complement (~sigma*) symmetry.
+_PLANTED_P3: float = 0.08
+_PLANTED_P1: float = 0.5 + _PLANTED_P3
+_PLANTED_P2: float = 0.5 - 2.0 * _PLANTED_P3
+_PLANTED_PATTERN_PROBS = np.array(
+    [
+        _PLANTED_P1 / 3.0,
+        _PLANTED_P1 / 3.0,
+        _PLANTED_P1 / 3.0,
+        _PLANTED_P2 / 3.0,
+        _PLANTED_P2 / 3.0,
+        _PLANTED_P2 / 3.0,
+        _PLANTED_P3,
+    ],
+    dtype=np.float64,
+)
+_PLANTED_PATTERN_PROBS /= _PLANTED_PATTERN_PROBS.sum()
+_PLANTED_PATTERN_PROBS.flags.writeable = False
+
+
 def generate_random_3sat_instance(
     n_vars: int,
     alpha: float,
     rng: np.random.Generator,
     instance_id: str,
+    *,
+    planted: bool = False,
 ) -> SAT3Instance:
-    """Generate a uniform random 3-SAT instance F_3(n_vars, round(alpha * n_vars))."""
+    """Generate a uniform random 3-SAT instance ``F_3(n_vars, round(alpha * n_vars))``.
+
+    When ``planted=True``, samples a hidden assignment and draws each clause
+    from the zero-bias Barthel et al. (2002) planted 3-SAT distribution with
+    clause-type probabilities ``(p1, p2, p3) = (0.58, 0.34, 0.08)`` satisfying
+    ``p1 + 2*p2 + 3*p3 = 3/2``, which eliminates single-variable literal-polarity
+    bias while breaking complement (``~sigma*``) symmetry.
+    """
     n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
     alpha_val = _validate_positive_float(alpha, name="alpha")
+    if not isinstance(planted, bool):
+        raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
     n_clauses = max(1, round(alpha_val * n_vars_int))
     clauses = np.empty((n_clauses, 3), dtype=np.int32)
     sign_choices = np.array([-1, 1], dtype=np.int32)
-    for i in range(n_clauses):
-        vars_chosen = rng.choice(n_vars_int, size=3, replace=False) + 1
-        signs = rng.choice(sign_choices, size=3, replace=True)
-        clauses[i] = vars_chosen.astype(np.int32) * signs
+    if planted:
+        sol_signs = rng.choice(sign_choices, size=n_vars_int, replace=True)
+        pat_idx = rng.choice(7, size=n_clauses, p=_PLANTED_PATTERN_PROBS)
+        for i in range(n_clauses):
+            vars_idx = rng.choice(n_vars_int, size=3, replace=False)
+            signs = sol_signs[vars_idx] * _SAT_SIGN_PATTERNS[pat_idx[i]]
+            clauses[i] = (vars_idx + 1).astype(np.int32) * signs
+    else:
+        for i in range(n_clauses):
+            vars_chosen = rng.choice(n_vars_int, size=3, replace=False) + 1
+            signs = rng.choice(sign_choices, size=3, replace=True)
+            clauses[i] = vars_chosen.astype(np.int32) * signs
 
     return SAT3Instance(instance_id=instance_id, n_vars=n_vars_int, clauses=clauses)
 
@@ -281,12 +335,16 @@ def generate_random_3sat_suite(
     n_instances: int,
     seed: int = 0,
     name: str | None = None,
+    *,
+    planted: bool = False,
 ) -> BenchmarkSuite[SAT3Instance]:
-    """Generate a deterministic BenchmarkSuite of uniform random 3-SAT instances."""
+    """Generate a deterministic BenchmarkSuite of random 3-SAT instances (optionally planted)."""
     n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
     alpha_val = _validate_positive_float(alpha, name="alpha")
     n_instances_int = _validate_n_instances(n_instances)
     seed_int = _validate_seed(seed)
+    if not isinstance(planted, bool):
+        raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
     rng = np.random.default_rng(seed_int)
     instances = tuple(
@@ -295,12 +353,14 @@ def generate_random_3sat_suite(
             alpha=alpha_val,
             rng=rng,
             instance_id=f"sat3_{idx:04d}",
+            planted=planted,
         )
         for idx in range(n_instances_int)
     )
-    suite_name = (
-        name if name is not None else f"random_3sat_n{n_vars_int}_a{alpha_val:g}"
-    )
+    default_name = f"random_3sat_n{n_vars_int}_a{alpha_val:g}"
+    if planted:
+        default_name = f"{default_name}_planted"
+    suite_name = name if name is not None else default_name
     return BenchmarkSuite(
         name=suite_name,
         problem_name=SAT3Problem.name,
@@ -310,6 +370,7 @@ def generate_random_3sat_suite(
             "alpha": alpha_val,
             "n_instances": n_instances_int,
             "seed": seed_int,
+            "planted": planted,
         },
     )
 

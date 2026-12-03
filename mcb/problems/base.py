@@ -318,6 +318,18 @@ def _validate_edge_prob(edge_prob: Any) -> float:
     return val
 
 
+def _validate_non_negative_float(value: Any, *, name: str) -> float:
+    """Validate that ``value`` is a finite real number ``>= 0.0``."""
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
+    val = float(value)
+    if not (math.isfinite(val) and val >= 0.0):
+        raise ValueError(f"{name} must be finite and >= 0.0, got {value!r}")
+    return val
+
+
 def _validate_n_instances(n_instances: Any) -> int:
     """Validate that ``n_instances`` is an integer ``>= 1``."""
     return _validate_int_ge(n_instances, min_value=1, name="n_instances")

@@ -21,10 +21,13 @@ from .base import (
     _validate_instance_id,
     _validate_int_ge,
     _validate_n_instances,
+    _validate_non_negative_float,
     _validate_seed,
     _validate_undirected_edges,
     validate_one_hot_readout,
 )
+
+DEFAULT_GRAPH_COLORING_AVG_DEGREE: float = 3.5
 
 
 @dataclass(frozen=True)
@@ -155,19 +158,37 @@ class GraphColoringProblem(Problem[GraphColoringInstance, jax.Array, OneHotReado
         )
 
 
+def _resolve_coloring_density(
+    avg_degree: float | None,
+    edge_prob: float | None,
+) -> tuple[float | None, float | None]:
+    """Validate and resolve Graph Coloring density from ``avg_degree`` or ``edge_prob``."""
+    if avg_degree is not None and edge_prob is not None:
+        raise ValueError("Specify at most one of avg_degree or edge_prob")
+    if edge_prob is not None:
+        return None, _validate_edge_prob(edge_prob)
+    d = (
+        DEFAULT_GRAPH_COLORING_AVG_DEGREE
+        if avg_degree is None
+        else _validate_non_negative_float(avg_degree, name="avg_degree")
+    )
+    return d, None
+
+
 def generate_random_graph_coloring_instance(
     n_vars: int,
     n_colors: int,
-    edge_prob: float,
     rng: np.random.Generator,
     instance_id: str,
     *,
-    planted: bool = True,
+    avg_degree: float | None = None,
+    edge_prob: float | None = None,
+    planted: bool = False,
 ) -> GraphColoringInstance:
     """Generate a random Graph k-Coloring instance (optionally planted)."""
     n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
     n_colors_int = _validate_int_ge(n_colors, min_value=2, name="n_colors")
-    p = _validate_edge_prob(edge_prob)
+    d_val, p_val = _resolve_coloring_density(avg_degree, edge_prob)
     if not isinstance(planted, bool):
         raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
 
@@ -183,6 +204,12 @@ def generate_random_graph_coloring_instance(
         u_cand = u_all
         v_cand = v_all
 
+    if p_val is not None:
+        p = p_val
+    else:
+        assert d_val is not None
+        p = min(1.0, (d_val * n_vars_int / 2.0) / float(u_cand.shape[0]))
+
     keep = rng.random(u_cand.shape[0]) < p
     edges = np.column_stack([u_cand[keep], v_cand[keep]]).astype(np.int32)
 
@@ -197,18 +224,19 @@ def generate_random_graph_coloring_instance(
 def generate_random_graph_coloring_suite(
     n_vars: int,
     n_colors: int = 3,
-    edge_prob: float = 0.5,
+    avg_degree: float | None = None,
     n_instances: int = 10,
     seed: int = 0,
     *,
-    planted: bool = True,
+    edge_prob: float | None = None,
+    planted: bool = False,
     name: str | None = None,
 ) -> BenchmarkSuite[GraphColoringInstance]:
     """Generate a deterministic BenchmarkSuite of random Graph k-Coloring instances."""
     n_vars_int = _validate_int_ge(n_vars, min_value=2, name="n_vars")
     n_instances_int = _validate_n_instances(n_instances)
     n_colors_int = _validate_int_ge(n_colors, min_value=2, name="n_colors")
-    p = _validate_edge_prob(edge_prob)
+    d_val, p_val = _resolve_coloring_density(avg_degree, edge_prob)
     seed_int = _validate_seed(seed)
     if not isinstance(planted, bool):
         raise TypeError(f"planted must be a bool, got {type(planted).__name__}")
@@ -218,18 +246,20 @@ def generate_random_graph_coloring_suite(
         generate_random_graph_coloring_instance(
             n_vars=n_vars_int,
             n_colors=n_colors_int,
-            edge_prob=p,
             rng=rng,
             instance_id=f"gcol_{idx:04d}",
+            avg_degree=d_val,
+            edge_prob=p_val,
             planted=planted,
         )
         for idx in range(n_instances_int)
     )
+    density_tag = f"p{p_val:g}" if p_val is not None else f"d{d_val:g}"
     suffix = "planted" if planted else "unplanted"
     suite_name = (
         name
         if name is not None
-        else f"random_{n_colors_int}col_n{n_vars_int}_p{p:g}_{suffix}"
+        else f"random_{n_colors_int}col_n{n_vars_int}_{density_tag}_{suffix}"
     )
     return BenchmarkSuite(
         name=suite_name,
@@ -238,7 +268,8 @@ def generate_random_graph_coloring_suite(
         metadata={
             "n_vars": n_vars_int,
             "n_colors": n_colors_int,
-            "edge_prob": p,
+            "avg_degree": d_val,
+            "edge_prob": p_val,
             "n_instances": n_instances_int,
             "seed": seed_int,
             "planted": planted,

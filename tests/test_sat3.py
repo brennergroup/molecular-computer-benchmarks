@@ -8,6 +8,8 @@ import pytest
 import stochastix as stx
 
 from mcb.problems.sat3 import (
+    _PLANTED_PATTERN_PROBS,
+    _SAT_SIGN_PATTERNS,
     SAT3Instance,
     SAT3Problem,
     SAT3Readout,
@@ -99,6 +101,79 @@ class TestSAT3Generator:
                 alpha=bad_alpha,
                 rng=np.random.default_rng(0),
                 instance_id="bad",
+            )
+
+    def test_planted_instance_is_satisfiable_and_deterministic(self) -> None:
+        inst_a = generate_random_3sat_instance(
+            n_vars=6,
+            alpha=8.0,
+            rng=np.random.default_rng(7),
+            instance_id="planted_a",
+            planted=True,
+        )
+        inst_b = generate_random_3sat_instance(
+            n_vars=6,
+            alpha=8.0,
+            rng=np.random.default_rng(7),
+            instance_id="planted_a",
+            planted=True,
+        )
+        assert np.array_equal(inst_a.clauses, inst_b.clauses)
+        assert inst_a.n_clauses == 48
+
+        problem = SAT3Problem()
+        all_assigns = np.array(
+            [[(mask >> bit) & 1 for bit in range(6)] for mask in range(1 << 6)],
+            dtype=bool,
+        )
+        ev = problem.evaluate_batch(inst_a, all_assigns)
+        assert bool(np.any(np.asarray(ev.is_solved)))
+
+    def test_suite_planted_default_and_opt_in(self) -> None:
+        unplanted = generate_random_3sat_suite(
+            n_vars=5, alpha=3.5, n_instances=3, seed=4
+        )
+        assert unplanted.name == "random_3sat_n5_a3.5"
+        assert unplanted.metadata["planted"] is False
+
+        planted = generate_random_3sat_suite(
+            n_vars=6, alpha=8.0, n_instances=4, seed=4, planted=True
+        )
+        assert planted.name == "random_3sat_n6_a8_planted"
+        assert planted.metadata["planted"] is True
+
+        problem = SAT3Problem()
+        all_assigns = np.array(
+            [[(mask >> bit) & 1 for bit in range(6)] for mask in range(1 << 6)],
+            dtype=bool,
+        )
+        for inst in planted.instances:
+            ev = problem.evaluate_batch(inst, all_assigns)
+            assert bool(np.any(np.asarray(ev.is_solved)))
+
+    def test_planted_distribution_is_zero_bias(self) -> None:
+        assert np.isclose(_PLANTED_PATTERN_PROBS.sum(), 1.0)
+        expected_literal_bias = float(
+            np.dot(_PLANTED_PATTERN_PROBS, np.sum(_SAT_SIGN_PATTERNS, axis=1))
+        )
+        assert np.isclose(expected_literal_bias, 0.0)
+        assert _PLANTED_PATTERN_PROBS[-1] > 0.0
+
+    def test_invalid_planted_type_rejected(self) -> None:
+        with pytest.raises(TypeError, match="planted"):
+            generate_random_3sat_instance(
+                n_vars=4,
+                alpha=2.0,
+                rng=np.random.default_rng(0),
+                instance_id="bad_planted",
+                planted="yes",  # type: ignore[arg-type]
+            )
+        with pytest.raises(TypeError, match="planted"):
+            generate_random_3sat_suite(
+                n_vars=4,
+                alpha=2.0,
+                n_instances=1,
+                planted=1,  # type: ignore[arg-type]
             )
 
 

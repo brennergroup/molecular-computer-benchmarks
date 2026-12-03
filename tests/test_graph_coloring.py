@@ -54,18 +54,99 @@ class TestGraphColoringGeneratorAndInstance:
         ev = problem.evaluate_batch(inst1, all_assigns)
         assert bool(np.any(np.asarray(ev.is_solved)))
 
-    def test_suite_determinism_and_validation_errors(self) -> None:
+    def test_suite_defaults_avg_degree_clamping_and_validation_errors(self) -> None:
+        s_def = generate_random_graph_coloring_suite(n_vars=6, n_instances=3, seed=9)
+        assert s_def.problem_name == "graph_coloring"
+        assert s_def.name == "random_3col_n6_d3.5_unplanted"
+        assert s_def.metadata["avg_degree"] == 3.5
+        assert s_def.metadata["edge_prob"] is None
+        assert s_def.metadata["planted"] is False
+
+        # Clamping when avg_degree > n_vars - 1 produces complete graph cleanly
+        inst_small = generate_random_graph_coloring_instance(
+            n_vars=3,
+            n_colors=3,
+            rng=np.random.default_rng(0),
+            instance_id="small_clamp",
+            avg_degree=3.5,
+        )
+        assert inst_small.n_edges == 3
+
+        # avg_degree=0.0 yields 0 edges
+        inst_zero = generate_random_graph_coloring_instance(
+            n_vars=5,
+            n_colors=3,
+            rng=np.random.default_rng(0),
+            instance_id="zero_deg",
+            avg_degree=0.0,
+        )
+        assert inst_zero.n_edges == 0
+
+        # Planted with avg_degree guarantees colorability
+        inst_planted = generate_random_graph_coloring_instance(
+            n_vars=6,
+            n_colors=3,
+            rng=np.random.default_rng(11),
+            instance_id="planted_deg",
+            avg_degree=5.0,
+            planted=True,
+        )
+        problem = GraphColoringProblem()
+        codes = np.arange(3**6, dtype=np.int32)
+        all_assigns = np.column_stack([(codes // (3**i)) % 3 for i in range(6)])
+        ev = problem.evaluate_batch(inst_planted, all_assigns)
+        assert bool(np.any(np.asarray(ev.is_solved)))
+
+        # Explicit edge_prob override remains deterministic
         s1 = generate_random_graph_coloring_suite(
             n_vars=5, n_colors=3, edge_prob=0.5, n_instances=3, seed=9, planted=False
         )
         s2 = generate_random_graph_coloring_suite(
             n_vars=5, n_colors=3, edge_prob=0.5, n_instances=3, seed=9, planted=False
         )
-        assert s1.problem_name == "graph_coloring"
         assert s1.name == s2.name
+        assert s1.metadata["avg_degree"] is None
+        assert s1.metadata["edge_prob"] == 0.5
         assert s1.metadata["planted"] is False
         for a, b in zip(s1.instances, s2.instances, strict=True):
             assert np.array_equal(a.edges, b.edges)
+
+        with pytest.raises(ValueError, match="at most one"):
+            generate_random_graph_coloring_instance(
+                n_vars=5,
+                n_colors=3,
+                rng=np.random.default_rng(0),
+                instance_id="both",
+                avg_degree=3.0,
+                edge_prob=0.5,
+            )
+        with pytest.raises(ValueError, match="at most one"):
+            generate_random_graph_coloring_suite(
+                n_vars=5, avg_degree=3.0, edge_prob=0.5
+            )
+
+        for bad_deg in (-1.0, float("nan"), float("inf")):
+            with pytest.raises(ValueError, match="avg_degree"):
+                generate_random_graph_coloring_instance(
+                    n_vars=5,
+                    n_colors=3,
+                    rng=np.random.default_rng(0),
+                    instance_id="bad_deg",
+                    avg_degree=bad_deg,
+                )
+        with pytest.raises(TypeError, match="avg_degree"):
+            generate_random_graph_coloring_instance(
+                n_vars=5,
+                n_colors=3,
+                rng=np.random.default_rng(0),
+                instance_id="bool_deg",
+                avg_degree=True,  # type: ignore[arg-type]
+            )
+        with pytest.raises(TypeError, match="planted"):
+            generate_random_graph_coloring_suite(
+                n_vars=4,
+                planted="yes",  # type: ignore[arg-type]
+            )
 
         with pytest.raises(ValueError, match="n_colors"):
             GraphColoringInstance(

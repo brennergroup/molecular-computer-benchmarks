@@ -181,7 +181,7 @@ def generate_random_3xorsat_instance(
     rng: np.random.Generator,
     instance_id: str,
     *,
-    planted: bool = True,
+    planted: bool = False,
 ) -> XORSAT3Instance:
     """Generate a uniform random 3-XORSAT instance (optionally planted)."""
     n_vars_int = _validate_int_ge(n_vars, min_value=3, name="n_vars")
@@ -212,11 +212,11 @@ def generate_random_3xorsat_instance(
 
 def generate_random_3xorsat_suite(
     n_vars: int,
-    alpha: float = 0.9,
+    alpha: float = 0.75,
     n_instances: int = 10,
     seed: int = 0,
     *,
-    planted: bool = True,
+    planted: bool = False,
     name: str | None = None,
 ) -> BenchmarkSuite[XORSAT3Instance]:
     """Generate a deterministic BenchmarkSuite of random 3-XORSAT instances."""

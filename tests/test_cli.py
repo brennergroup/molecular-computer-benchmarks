@@ -84,8 +84,31 @@ class TestCLIIntegration:
         suite = load_sat3_suite(suite_path)
         assert suite.name == "cli_test_suite"
         assert suite.problem_name == "3sat"
+        assert suite.metadata["planted"] is False
         assert len(suite.instances) == 3
         assert all(inst.n_vars == 4 and inst.n_clauses == 8 for inst in suite.instances)
+
+        planted_sat_path = tmp_path / "cli_sat_planted.json"
+        rc_p, _, err_p = _run_mcb(
+            capsys,
+            "generate-suite",
+            "3sat",
+            "--n-vars",
+            "5",
+            "--alpha",
+            "6.0",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "4",
+            "--planted",
+            "--output",
+            str(planted_sat_path),
+        )
+        assert rc_p == 0, err_p
+        planted_sat_suite = load_sat3_suite(planted_sat_path)
+        assert planted_sat_suite.metadata["planted"] is True
+        assert planted_sat_suite.name.endswith("_planted")
 
     def test_dry_run_pass_and_fail(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path
@@ -331,7 +354,26 @@ class TestCLIIntegration:
     def test_cli_xorsat3_maxcut_and_graph_coloring_workflows(
         self, capsys: pytest.CaptureFixture[str], tmp_path: Path
     ) -> None:
-        # 1. 3-XORSAT: generate-suite -> validate suite -> eval suite + inline eval
+        # 1. 3-XORSAT: default unplanted + alpha=0.75, plus explicit --planted
+        xor_def_path = tmp_path / "xor_def_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "3xorsat",
+            "--n-vars",
+            "4",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "3",
+            "--output",
+            str(xor_def_path),
+        )
+        assert rc == 0, err
+        xor_def_suite = load_suite(xor_def_path)
+        assert xor_def_suite.metadata["alpha"] == 0.75
+        assert xor_def_suite.metadata["planted"] is False
+
         xor_suite_path = tmp_path / "xor_suite.json"
         rc, _, err = _run_mcb(
             capsys,
@@ -345,12 +387,14 @@ class TestCLIIntegration:
             "2",
             "--suite-seed",
             "3",
+            "--planted",
             "--output",
             str(xor_suite_path),
         )
         assert rc == 0, err
         xor_suite = load_suite(xor_suite_path)
         assert xor_suite.problem_name == "3xorsat"
+        assert xor_suite.metadata["planted"] is True
         assert len(xor_suite.instances) == 2
 
         rc, out, err = _run_mcb(
@@ -444,7 +488,50 @@ class TestCLIIntegration:
         assert rc == 0, err
         assert load_report_dict(mc_rep_path)["problem_name"] == "maxcut"
 
-        # 3. Graph k-Coloring: generate-suite -> validate -> eval (hard + soft + suite)
+        # 3. Graph k-Coloring: defaults (avg_degree=3.5, unplanted), --avg-degree, --edge-prob, --planted
+        gc_def_path = tmp_path / "gc_def_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "graph_coloring",
+            "--n-vars",
+            "6",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "5",
+            "--output",
+            str(gc_def_path),
+        )
+        assert rc == 0, err
+        gc_def_suite = load_suite(gc_def_path)
+        assert gc_def_suite.metadata["avg_degree"] == 3.5
+        assert gc_def_suite.metadata["edge_prob"] is None
+        assert gc_def_suite.metadata["planted"] is False
+
+        gc_deg_path = tmp_path / "gc_deg_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "graph_coloring",
+            "--n-vars",
+            "6",
+            "--avg-degree",
+            "4.0",
+            "--planted",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "5",
+            "--output",
+            str(gc_deg_path),
+        )
+        assert rc == 0, err
+        gc_deg_suite = load_suite(gc_deg_path)
+        assert gc_deg_suite.metadata["avg_degree"] == 4.0
+        assert gc_deg_suite.metadata["edge_prob"] is None
+        assert gc_deg_suite.metadata["planted"] is True
+
         gc_suite_path = tmp_path / "gc_suite.json"
         rc, _, err = _run_mcb(
             capsys,
@@ -466,6 +553,9 @@ class TestCLIIntegration:
         assert rc == 0, err
         gc_suite = load_suite(gc_suite_path)
         assert gc_suite.problem_name == "graph_coloring"
+        assert gc_suite.metadata["avg_degree"] is None
+        assert gc_suite.metadata["edge_prob"] == 0.5
+        assert gc_suite.metadata["planted"] is False
 
         rc, out, err = _run_mcb(
             capsys,
@@ -684,6 +774,30 @@ class TestCLIIntegration:
                 "3xorsat",
                 "--n-colors",
                 "3",
+                "--output",
+                "out.json",
+            ],
+            [
+                "generate-suite",
+                "3xorsat",
+                "--unplanted",
+                "--output",
+                "out.json",
+            ],
+            [
+                "generate-suite",
+                "graph_coloring",
+                "--unplanted",
+                "--output",
+                "out.json",
+            ],
+            [
+                "generate-suite",
+                "graph_coloring",
+                "--avg-degree",
+                "3.5",
+                "--edge-prob",
+                "0.5",
                 "--output",
                 "out.json",
             ],
