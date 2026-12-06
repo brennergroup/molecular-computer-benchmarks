@@ -34,6 +34,12 @@ from .sat3 import (
     generate_random_3sat_instance,
     generate_random_3sat_suite,
 )
+from .subgraph_iso import (
+    SubgraphIsoInstance,
+    SubgraphIsoProblem,
+    generate_random_subgraph_iso_instance,
+    generate_random_subgraph_iso_suite,
+)
 from .xorsat3 import (
     XORSAT3Instance,
     XORSAT3Problem,
@@ -57,6 +63,8 @@ __all__ = [
     "SAT3Instance",
     "SAT3Problem",
     "SAT3Readout",
+    "SubgraphIsoInstance",
+    "SubgraphIsoProblem",
     "XORSAT3Instance",
     "XORSAT3Problem",
     "exact_max_cut_value",
@@ -68,6 +76,8 @@ __all__ = [
     "generate_random_graph_coloring_suite",
     "generate_random_maxcut_instance",
     "generate_random_maxcut_suite",
+    "generate_random_subgraph_iso_instance",
+    "generate_random_subgraph_iso_suite",
     "validate_dual_rail_readout",
     "validate_one_hot_readout",
 ]

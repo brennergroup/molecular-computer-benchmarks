@@ -48,6 +48,8 @@ from mcb.problems import (
     SAT3Instance,
     SAT3Problem,
     SAT3Readout,
+    SubgraphIsoInstance,
+    SubgraphIsoProblem,
     XORSAT3Instance,
     XORSAT3Problem,
     generate_random_3sat_suite,
@@ -81,6 +83,7 @@ from tests.fixtures_submissions import (
     ToyMassActionColoringCompiler,
     ToyMassActionDualRailCompiler,
     ToyMassActionSATCompiler,
+    ToyMassActionSubgraphIsoCompiler,
 )
 
 
@@ -462,6 +465,19 @@ class TestBuiltinsAndExamplesPassContracts:
         gc_system = ToyMassActionColoringCompiler().build(gc_inst)
         check_problem_contract(gc_problem, gc_inst, gc_system)
         assert isinstance(gc_system.readout, OneHotReadout)
+
+        si_problem = SubgraphIsoProblem()
+        si_inst = SubgraphIsoInstance(
+            "contract_si",
+            3,
+            4,
+            np.array([[0, 1], [1, 2]], dtype=np.int32),
+            np.array([[0, 1], [1, 2], [2, 3]], dtype=np.int32),
+            induced=True,
+        )
+        si_system = ToyMassActionSubgraphIsoCompiler().build(si_inst)
+        check_problem_contract(si_problem, si_inst, si_system)
+        assert isinstance(si_system.readout, OneHotReadout)
 
         x0_arr = validate_system(gc_system, gc_problem, gc_inst)
         res_traj, _ = simulate_system(

@@ -25,6 +25,7 @@ from mcb.problems.sat3 import (
     SAT3Readout,
     generate_random_3sat_instance,
 )
+from mcb.problems.subgraph_iso import SubgraphIsoInstance
 from mcb.problems.xorsat3 import XORSAT3Instance
 from mcb.simulation.runner import simulate_system
 from mcb.submissions.base import Submission
@@ -698,6 +699,8 @@ def check_problem_contract(
             assigns = jnp.zeros((3, instance.n_vars), dtype=jnp.bool_)
         elif isinstance(instance, GraphColoringInstance):
             assigns = jnp.zeros((3, instance.n_vars), dtype=jnp.int32)
+        elif isinstance(instance, SubgraphIsoInstance):
+            assigns = jnp.zeros((3, instance.n_pattern), dtype=jnp.int32)
         else:
             raise ValueError(
                 "valid_assignments must be provided for custom problem instances"

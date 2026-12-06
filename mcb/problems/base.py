@@ -302,19 +302,15 @@ def _validate_positive_float(value: Any, *, name: str) -> float:
     return float(value)
 
 
-def _validate_edge_prob(edge_prob: Any) -> float:
+def _validate_edge_prob(edge_prob: Any, *, name: str = "edge_prob") -> float:
     """Validate that ``edge_prob`` is a finite probability in ``[0.0, 1.0]``."""
     if isinstance(edge_prob, bool) or not isinstance(
         edge_prob, (int, float, np.integer, np.floating)
     ):
-        raise TypeError(
-            f"edge_prob must be a real number, got {type(edge_prob).__name__}"
-        )
+        raise TypeError(f"{name} must be a real number, got {type(edge_prob).__name__}")
     val = float(edge_prob)
     if not (math.isfinite(val) and 0.0 <= val <= 1.0):
-        raise ValueError(
-            f"edge_prob must be finite and in [0.0, 1.0], got {edge_prob!r}"
-        )
+        raise ValueError(f"{name} must be finite and in [0.0, 1.0], got {edge_prob!r}")
     return val
 
 

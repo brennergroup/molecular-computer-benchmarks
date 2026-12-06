@@ -12,6 +12,7 @@ from mcb.problems.base import DualRailReadout, OneHotReadout
 from mcb.problems.graph_coloring import GraphColoringInstance
 from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
+from mcb.problems.subgraph_iso import SubgraphIsoInstance
 from mcb.problems.xorsat3 import XORSAT3Instance
 from mcb.submissions.base import Submission
 from mcb.types import MolecularSystem
@@ -271,6 +272,35 @@ class ToyMassActionColoringCompiler(Submission[GraphColoringInstance, OneHotRead
             for c_idx in range(instance.n_colors):
                 src = group[c_idx]
                 dst = group[(c_idx + 1) % instance.n_colors]
+                reactions.append(
+                    stx.Reaction(f"{src} -> {dst}", stx.kinetics.MassAction(k=1.0))
+                )
+                x0[src] = 4.0
+        return MolecularSystem(
+            network=stx.ReactionNetwork(reactions),
+            x0=x0,
+            readout=OneHotReadout(var_species=groups),
+        )
+
+
+class ToyMassActionSubgraphIsoCompiler(Submission[SubgraphIsoInstance, OneHotReadout]):
+    """Reversible cyclic MassAction compiler for Subgraph Isomorphism instances."""
+
+    def __init__(self, name: str = "toy_subgraph_iso") -> None:
+        self.name = name
+
+    def build(self, instance: SubgraphIsoInstance) -> MolecularSystem[OneHotReadout]:
+        """Compile a Subgraph Iso instance into cyclic target-state species per pattern vertex."""
+        groups = tuple(
+            tuple(f"p{u}_t{v}" for v in range(instance.n_target))
+            for u in range(instance.n_pattern)
+        )
+        reactions: list[stx.Reaction] = []
+        x0: dict[str, float] = {}
+        for group in groups:
+            for t_idx in range(instance.n_target):
+                src = group[t_idx]
+                dst = group[(t_idx + 1) % instance.n_target]
                 reactions.append(
                     stx.Reaction(f"{src} -> {dst}", stx.kinetics.MassAction(k=1.0))
                 )

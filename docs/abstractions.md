@@ -22,6 +22,7 @@ All user-facing extension points are plain `abc.ABC` classes (avoiding JAX PyTre
   - **3-XORSAT (`xorsat3`):** `XORSAT3Problem`, `XORSAT3Instance`, `generate_random_3xorsat_instance`, `generate_random_3xorsat_suite`.
   - **Max-Cut (`maxcut`):** `MaxCutProblem`, `MaxCutInstance`, `exact_max_cut_value`, `generate_random_maxcut_instance`, `generate_random_maxcut_suite`.
   - **Graph k-Coloring (`graph_coloring`):** `GraphColoringProblem`, `GraphColoringInstance`, `generate_random_graph_coloring_instance`, `generate_random_graph_coloring_suite`.
+  - **Subgraph Isomorphism (`subgraph_iso`):** `SubgraphIsoProblem`, `SubgraphIsoInstance` (non-induced and `induced=True`), `generate_random_subgraph_iso_instance`, `generate_random_subgraph_iso_suite`.
 
 ## Decoders & Discretizers (`mcb.decoding`)
 

@@ -746,6 +746,80 @@ class TestCLIIntegration:
         assert rc_dry_cat != 0
         assert "CategoricalReadout" in err_dry_cat
 
+    def test_cli_subgraph_iso_generate_eval_and_dry_run(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        si_suite_path = tmp_path / "subiso_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "subgraph_iso",
+            "--n-pattern",
+            "3",
+            "--n-target",
+            "4",
+            "--pattern-edge-prob",
+            "0.5",
+            "--target-edge-prob",
+            "0.5",
+            "--induced",
+            "--planted",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "5",
+            "--output",
+            str(si_suite_path),
+        )
+        assert rc == 0, err
+        loaded = load_suite(si_suite_path)
+        assert loaded.problem_name == "subgraph_iso"
+        assert loaded.metadata["induced"] is True
+        assert loaded.metadata["planted"] is True
+        assert len(loaded.instances) == 2
+
+        si_rep = tmp_path / "subiso_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "suite",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionSubgraphIsoCompiler",
+            "--suite-file",
+            str(si_suite_path),
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(si_rep),
+            "--quiet",
+        )
+        assert rc == 0, err
+        si_dict = load_report_dict(si_rep)
+        assert si_dict["problem_name"] == "subgraph_iso"
+        assert si_dict["decoder_name"] == "final_argmax"
+
+        rc_dry, out_dry, err_dry = _run_mcb(
+            capsys,
+            "eval",
+            "subgraph_iso",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionSubgraphIsoCompiler",
+            "--n-pattern",
+            "3",
+            "--n-target",
+            "4",
+            "--n-instances",
+            "1",
+            "--dry-run",
+        )
+        assert rc_dry == 0, err_dry
+        assert "'subgraph_iso' suite" in out_dry
+        assert "decoder='final_argmax'" in out_dry
+
     @pytest.mark.parametrize(
         "bad_argv",
         [
@@ -798,6 +872,14 @@ class TestCLIIntegration:
                 "3.5",
                 "--edge-prob",
                 "0.5",
+                "--output",
+                "out.json",
+            ],
+            [
+                "generate-suite",
+                "subgraph_iso",
+                "--n-vars",
+                "4",
                 "--output",
                 "out.json",
             ],

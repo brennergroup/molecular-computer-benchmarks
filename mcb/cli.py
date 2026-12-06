@@ -38,6 +38,12 @@ from mcb.problems.graph_coloring import (
 )
 from mcb.problems.maxcut import MaxCutProblem, generate_random_maxcut_suite
 from mcb.problems.sat3 import SAT3Problem, generate_random_3sat_suite
+from mcb.problems.subgraph_iso import (
+    DEFAULT_SUBGRAPH_ISO_PATTERN_EDGE_PROB,
+    DEFAULT_SUBGRAPH_ISO_TARGET_EDGE_PROB,
+    SubgraphIsoProblem,
+    generate_random_subgraph_iso_suite,
+)
 from mcb.problems.xorsat3 import XORSAT3Problem, generate_random_3xorsat_suite
 from mcb.submissions.base import load_submission
 from mcb.types import BenchmarkReport, SimConfig, ValidationConfig
@@ -54,13 +60,7 @@ class _ProblemCLISpec:
     generate_suite: Callable[[argparse.Namespace, str | None], BenchmarkSuite[Any]]
 
 
-def _add_common_gen_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--n-vars",
-        type=int,
-        default=10,
-        help="Number of variables per random instance (default: 10).",
-    )
+def _add_suite_gen_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--n-instances",
         type=int,
@@ -73,6 +73,16 @@ def _add_common_gen_args(parser: argparse.ArgumentParser) -> None:
         default=0,
         help="PRNG seed for suite generation (default: 0).",
     )
+
+
+def _add_common_gen_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--n-vars",
+        type=int,
+        default=10,
+        help="Number of variables per random instance (default: 10).",
+    )
+    _add_suite_gen_args(parser)
 
 
 def _add_3sat_args(parser: argparse.ArgumentParser) -> None:
@@ -153,6 +163,50 @@ def _add_graph_coloring_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_subgraph_iso_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--n-pattern",
+        type=int,
+        default=4,
+        help="Number of vertices in pattern graph H (default: 4).",
+    )
+    parser.add_argument(
+        "--n-target",
+        type=int,
+        default=8,
+        help="Number of vertices in target graph G (default: 8).",
+    )
+    _add_suite_gen_args(parser)
+    parser.add_argument(
+        "--pattern-edge-prob",
+        type=float,
+        default=DEFAULT_SUBGRAPH_ISO_PATTERN_EDGE_PROB,
+        help=(
+            "Edge probability for Erdős-Rényi pattern graph H "
+            f"(default: {DEFAULT_SUBGRAPH_ISO_PATTERN_EDGE_PROB})."
+        ),
+    )
+    parser.add_argument(
+        "--target-edge-prob",
+        type=float,
+        default=DEFAULT_SUBGRAPH_ISO_TARGET_EDGE_PROB,
+        help=(
+            "Edge probability for Erdős-Rényi target graph G "
+            f"(default: {DEFAULT_SUBGRAPH_ISO_TARGET_EDGE_PROB})."
+        ),
+    )
+    parser.add_argument(
+        "--induced",
+        action="store_true",
+        help="Require induced subgraph isomorphism (preserve both edges and non-edges).",
+    )
+    parser.add_argument(
+        "--planted",
+        action="store_true",
+        help="Generate planted (guaranteed-isomorphic) random Subgraph Isomorphism instances.",
+    )
+
+
 def _gen_3sat(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[Any]:
     return generate_random_3sat_suite(
         n_vars=args.n_vars,
@@ -202,6 +256,22 @@ def _gen_graph_coloring(
     )
 
 
+def _gen_subgraph_iso(
+    args: argparse.Namespace, name: str | None
+) -> BenchmarkSuite[Any]:
+    return generate_random_subgraph_iso_suite(
+        n_pattern=args.n_pattern,
+        n_target=args.n_target,
+        pattern_edge_prob=args.pattern_edge_prob,
+        target_edge_prob=args.target_edge_prob,
+        n_instances=args.n_instances,
+        seed=args.suite_seed,
+        induced=args.induced,
+        planted=args.planted,
+        name=name,
+    )
+
+
 _PROBLEM_SPECS: dict[str, _ProblemCLISpec] = {
     "3sat": _ProblemCLISpec(
         name="3sat",
@@ -234,6 +304,14 @@ _PROBLEM_SPECS: dict[str, _ProblemCLISpec] = {
         default_decoder="final_argmax",
         add_gen_args=_add_graph_coloring_args,
         generate_suite=_gen_graph_coloring,
+    ),
+    "subgraph_iso": _ProblemCLISpec(
+        name="subgraph_iso",
+        help="Undirected Subgraph Isomorphism (non-induced or induced).",
+        problem_cls=SubgraphIsoProblem,
+        default_decoder="final_argmax",
+        add_gen_args=_add_subgraph_iso_args,
+        generate_suite=_gen_subgraph_iso,
     ),
 }
 

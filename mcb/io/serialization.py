@@ -15,6 +15,7 @@ from mcb.problems.base import BenchmarkSuite, ProblemInstance
 from mcb.problems.graph_coloring import GraphColoringInstance
 from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import SAT3Instance
+from mcb.problems.subgraph_iso import SubgraphIsoInstance
 from mcb.problems.xorsat3 import XORSAT3Instance
 from mcb.types import BenchmarkReport
 
@@ -106,6 +107,28 @@ def _require_list_field(
     if not isinstance(val, list):
         raise TypeError(f"Suite file {path} instances[{idx}].{key} must be a list")
     return val
+
+
+def _require_bool_field(
+    item: dict[str, Any], key: str, path: str | Path, idx: int
+) -> bool:
+    val = item[key]
+    if not isinstance(val, bool):
+        raise TypeError(
+            f"Suite file {path} instances[{idx}].{key} must be a bool, got {val!r}"
+        )
+    return val
+
+
+def _require_edges_field(
+    item: dict[str, Any], key: str, path: str | Path, idx: int
+) -> np.ndarray:
+    raw_edges = _require_list_field(item, key, path, idx)
+    return (
+        np.asarray(raw_edges)
+        if len(raw_edges) > 0
+        else np.empty((0, 2), dtype=np.int32)
+    )
 
 
 def _serialize_sat3_instance(inst: SAT3Instance) -> dict[str, Any]:
@@ -242,6 +265,49 @@ def _deserialize_graph_coloring_instance(
     )
 
 
+def _serialize_subgraph_iso_instance(inst: SubgraphIsoInstance) -> dict[str, Any]:
+    return {
+        "instance_id": inst.instance_id,
+        "n_pattern": int(inst.n_pattern),
+        "n_target": int(inst.n_target),
+        "pattern_edges": inst.pattern_edges.tolist(),
+        "target_edges": inst.target_edges.tolist(),
+        "induced": bool(inst.induced),
+    }
+
+
+def _deserialize_subgraph_iso_instance(
+    item: dict[str, Any], path: str | Path, idx: int
+) -> SubgraphIsoInstance:
+    _require_keys(
+        item,
+        (
+            "instance_id",
+            "n_pattern",
+            "n_target",
+            "pattern_edges",
+            "target_edges",
+            "induced",
+        ),
+        path,
+        idx,
+    )
+    instance_id = _require_str_field(item, "instance_id", path, idx)
+    n_pattern_val = _require_int_field(item, "n_pattern", path, idx)
+    n_target_val = _require_int_field(item, "n_target", path, idx)
+    pattern_edges = _require_edges_field(item, "pattern_edges", path, idx)
+    target_edges = _require_edges_field(item, "target_edges", path, idx)
+    induced_val = _require_bool_field(item, "induced", path, idx)
+    return SubgraphIsoInstance(
+        instance_id=instance_id,
+        n_pattern=n_pattern_val,
+        n_target=n_target_val,
+        pattern_edges=pattern_edges,
+        target_edges=target_edges,
+        induced=induced_val,
+    )
+
+
 _CodecEntry = tuple[
     type[ProblemInstance],
     Callable[[Any], dict[str, Any]],
@@ -264,6 +330,11 @@ _INSTANCE_CODECS: dict[str, _CodecEntry] = {
         GraphColoringInstance,
         _serialize_graph_coloring_instance,
         _deserialize_graph_coloring_instance,
+    ),
+    "subgraph_iso": (
+        SubgraphIsoInstance,
+        _serialize_subgraph_iso_instance,
+        _deserialize_subgraph_iso_instance,
     ),
 }
 
