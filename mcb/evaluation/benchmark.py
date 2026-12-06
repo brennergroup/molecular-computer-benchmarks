@@ -80,7 +80,11 @@ def _fallback_sim_stats(results: stx.SimulationResults) -> SimStats:
     n_reactions = (
         int(jnp.asarray(results.propensities).shape[-1])
         if results.propensities is not None
-        else 0
+        else (
+            int(jnp.asarray(results.reaction_weights).shape[-1])
+            if results.reaction_weights is not None
+            else 0
+        )
     )
     overflow_rate = (
         float(jnp.mean(jnp.asarray(results.time_overflow)))

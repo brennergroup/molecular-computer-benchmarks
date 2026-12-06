@@ -37,6 +37,11 @@ def _concat_sim_results(chunks: list[stx.SimulationResults]) -> stx.SimulationRe
         if first.reactions is not None
         else None
     )
+    reaction_weights = (
+        jnp.concatenate([chunk.reaction_weights for chunk in chunks], axis=0)
+        if first.reaction_weights is not None
+        else None
+    )
 
     return stx.SimulationResults(
         x=x,
@@ -45,6 +50,7 @@ def _concat_sim_results(chunks: list[stx.SimulationResults]) -> stx.SimulationRe
         reactions=reactions,
         time_overflow=time_overflow,
         species=first.species,
+        reaction_weights=reaction_weights,
     )
 
 
@@ -221,6 +227,7 @@ def simulate_system(
             results.time_overflow,
             results.reactions,
             results.propensities,
+            results.reaction_weights,
         )
     )
     wall_time_s = time.perf_counter() - t_start

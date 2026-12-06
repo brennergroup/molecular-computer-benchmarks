@@ -1,5 +1,5 @@
 version = 1
-revision = 2
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -613,7 +613,7 @@ dev = [
 requires-dist = [
     { name = "jax", specifier = ">=0.12.1" },
     { name = "jax", extras = ["cuda12"], marker = "extra == 'cuda12'", specifier = ">=0.12.1" },
-    { name = "stochastix", specifier = ">=0.3.1" },
+    { name = "stochastix", specifier = ">=0.4.0" },
 ]
 provides-extras = ["cuda12"]
 
@@ -1207,7 +1207,7 @@ wheels = [
 
 [[package]]
 name = "stochastix"
-version = "0.3.1"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "diffrax" },
@@ -1215,9 +1215,9 @@ dependencies = [
     { name = "jax" },
     { name = "matplotlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/aa/63/de641e530362092680798f56d7a6cb3c882dd75ef7fb5503383d30895887/stochastix-0.3.1.tar.gz", hash = "sha256:414ee7203967bc38aae10c2b9962fc9c0023361a040367925e857ba52fe3a45e", size = 365529, upload-time = "2026-11-03T18:24:50.072Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b6/9e/01b512e0e17af0cd30c695c4e96e8ea53a955b5f1fe6ad9597084d42f9ed/stochastix-0.4.0.tar.gz", hash = "sha256:e6cab26fc2f4a3fc9219e92b3719ac3824e21ae8d5a20d71780c5abb0f9279dc", size = 334259, upload-time = "2026-12-06T05:27:34.578Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/ed/876aceb5607a03050e8b5bd80ed835e2d1ca7ade4cd40819c336e539d900/stochastix-0.3.1-py3-none-any.whl", hash = "sha256:46b8ad89aeb27bce02e380464cafe12c7ad7fd59ca85b09ba729a8103f532406", size = 101944, upload-time = "2026-11-03T18:24:48.319Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/c6/4a3fa93dbfa1e132900c6dc1f425f46b83a98a7a2957328b7111cf77fa03/stochastix-0.4.0-py3-none-any.whl", hash = "sha256:44e23b42263a6104f6fb176e38dafd1f8cd13717cc1d776f307c2b42c6f900f5", size = 130105, upload-time = "2026-12-06T05:27:33.179Z" },
 ]
 
 [[package]]

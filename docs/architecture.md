@@ -44,7 +44,7 @@ Problem                  Problem family & scoring rules (e.g. SAT3Problem)
   - When `SimConfig.save_trajectory=False` and `decoder.requires_trajectory=False`, `simulate_system` calls `stx.faststochsimsolve` (`results.x` has 2 timepoints `[0, T]`, `results.reactions is None`).
   - When either flag is `True`, it calls `stx.stochsimsolve(..., save_trajectory=True)` (`max_steps + 1` timepoints, `results.reactions` recorded).
 - **Propensities & interpolation:** `SimConfig.save_propensities` defaults to `False`. In `stochastix`, `results.interpolate(t_grid)` defaults to kernel smoothing that requires propensities, so trajectory decoders must pass `time_kernel_bw=0` unless propensities are explicitly requested.
-- **Custom `stochastix` kinetics:** Subclasses of `stochastix.kinetics.AbstractKinetics` must set `self._requires_species = ()` in `__init__` for compatibility with `stochastix` 0.3.x.
+- **Custom `stochastix` kinetics:** Subclasses of `stochastix.kinetics.AbstractKinetics` must set `self._requires_species = ()` in `__init__` for compatibility with `stochastix`.
 - **Scoring & TTS99:**
   - Invalid / abstained assignments (`DecodedBatch.valid == False`) count as `0` in `solve_rate` and `mean_score`, while `mean_score_valid` averages only over valid entries.
   - `TTS99` scales per-run time by `T` when `replicate_ids` maps assignments back to individual replicates, or by `n_replicates * T` for ensemble-pooled decoders (`replicate_ids=None`).

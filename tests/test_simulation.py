@@ -8,7 +8,7 @@ import numpy as np
 import stochastix as stx
 
 from mcb.problems.sat3 import SAT3Instance, SAT3Problem
-from mcb.simulation.runner import simulate_system
+from mcb.simulation.runner import _concat_sim_results, simulate_system
 from mcb.types import SimConfig
 from mcb.validation.checks import validate_system
 from tests.fixtures_submissions import (
@@ -254,3 +254,28 @@ class TestSimulationDeterminismAndChunking:
             system.network, dict.fromkeys(system.network.species, 2.0), cfg
         )
         assert res_dict_x0.x.shape == (cfg.n_replicates, 2, system.network.n_species)
+
+    def test_concat_sim_results_preserves_reaction_weights(self) -> None:
+        chunk_a = stx.SimulationResults(
+            x=jax.numpy.zeros((2, 3, 2)),
+            t=jax.numpy.zeros((2, 3)),
+            propensities=None,
+            reactions=jax.numpy.zeros((2, 2), dtype=jax.numpy.int32),
+            time_overflow=jax.numpy.zeros((2,), dtype=bool),
+            species=("A", "B"),
+            reaction_weights=jax.numpy.ones((2, 2, 3)),
+        )
+        chunk_b = stx.SimulationResults(
+            x=jax.numpy.ones((3, 3, 2)),
+            t=jax.numpy.ones((3, 3)),
+            propensities=None,
+            reactions=jax.numpy.ones((3, 2), dtype=jax.numpy.int32),
+            time_overflow=jax.numpy.ones((3,), dtype=bool),
+            species=("A", "B"),
+            reaction_weights=jax.numpy.full((3, 2, 3), 2.0),
+        )
+        merged = _concat_sim_results([chunk_a, chunk_b])
+        assert merged.reaction_weights is not None
+        assert merged.reaction_weights.shape == (5, 2, 3)
+        assert np.allclose(np.asarray(merged.reaction_weights[:2]), 1.0)
+        assert np.allclose(np.asarray(merged.reaction_weights[2:]), 2.0)

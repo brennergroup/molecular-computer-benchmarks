@@ -570,6 +570,28 @@ class TestRNGIndependenceAndSerialization:
         assert raw_rep_final.n_assignments == 1
         assert raw_rep_tail.n_assignments == 1
 
+        # Fallback SimStats infers n_reactions from reaction_weights when propensities=None
+        raw_weights_res = stx.stochsimsolve(
+            jax.random.PRNGKey(0),
+            net,
+            raw_x0,
+            T=2.0,
+            max_steps=30,
+            solver=stx.DifferentiableDirect(),
+            save_trajectory=True,
+            save_propensities=False,
+            save_reaction_weights=True,
+        )
+        raw_weights_rep = evaluate_results(
+            raw_weights_res,
+            readout,
+            sat3_problem,
+            small_sat3_instance,
+            dec_final,
+            raw_cfg,
+        )
+        assert raw_weights_rep.sim_stats.n_reactions == net.n_reactions
+
         with pytest.raises(TypeError, match="JAX PRNG key"):
             evaluate_results(
                 raw_res,

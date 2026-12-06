@@ -58,7 +58,7 @@ class TestValidationSuccess:
         assert isinstance(x0_custom, jax.Array)
         assert x0_custom.shape == (sys_custom.network.n_species,)
 
-    def test_numpy_ndarray_x0_workaround_passes_and_wrong_shape_fails(
+    def test_numpy_ndarray_x0_passes_and_wrong_shape_fails(
         self, sat3_problem: SAT3Problem, small_sat3_instance: SAT3Instance
     ) -> None:
         net, readout = make_simple_binary_network(n_vars=3)

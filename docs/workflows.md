@@ -57,7 +57,7 @@ mcb.validate_system(system, problem, instance)
 
 results, sim_stats = mcb.simulate_system(system, cfg)
 # Custom observables on raw stochastix arrays: results.x, results.t, results.reactions, results.propensities
-# epr = compute_epr(system.network, results)
+# epr = eqx.filter_vmap(stx.analysis.thermo.entropy_production_rate, in_axes=(None, 0))(system.network, results)
 
 rep = mcb.evaluate_results(
     results, system.readout, problem, instance, dec_final, cfg, sim_stats

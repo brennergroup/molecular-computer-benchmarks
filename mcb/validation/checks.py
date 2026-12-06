@@ -21,9 +21,8 @@ class ValidationError(ValueError):
 def canonicalize_x0(x0: Any, species: tuple[str, ...]) -> jax.Array:
     """Convert an initial state specification into a 1D JAX array of shape ``(len(species),)``.
 
-    Handles dict key validation (missing and extra unknown species) and converts
-    ``numpy.ndarray`` inputs to ``jax.Array`` before delegating to
-    ``stochastix.pytree_to_state`` (working around the stochastix 0.3.1 ndarray bug).
+    Validates dict keys (missing and extra unknown species) and rejects boolean or
+    complex values before delegating to ``stochastix.pytree_to_state``.
     """
     if isinstance(x0, dict):
         species_set = set(species)
@@ -66,8 +65,7 @@ def canonicalize_x0(x0: Any, species: tuple[str, ...]) -> jax.Array:
             )
 
     try:
-        x0_conv = jnp.asarray(x0) if isinstance(x0, np.ndarray) else x0
-        x0_arr = stx.pytree_to_state(x0_conv, species)
+        x0_arr = stx.pytree_to_state(x0, species)
         x0_arr = jnp.asarray(x0_arr)
     except (ValueError, TypeError) as exc:
         raise ValidationError(f"Invalid initial state x0: {exc}") from exc
