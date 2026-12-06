@@ -36,6 +36,12 @@ from mcb.problems.graph_coloring import (
     GraphColoringProblem,
     generate_random_graph_coloring_suite,
 )
+from mcb.problems.hamiltonian_path import (
+    DEFAULT_HAMILTONIAN_PATH_EDGE_PROB,
+    DEFAULT_HAMILTONIAN_PATH_N_VARS,
+    HamiltonianPathProblem,
+    generate_random_hamiltonian_path_suite,
+)
 from mcb.problems.maxcut import MaxCutProblem, generate_random_maxcut_suite
 from mcb.problems.sat3 import SAT3Problem, generate_random_3sat_suite
 from mcb.problems.subgraph_iso import (
@@ -207,6 +213,53 @@ def _add_subgraph_iso_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_hamiltonian_path_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--n-vars",
+        type=int,
+        default=DEFAULT_HAMILTONIAN_PATH_N_VARS,
+        help=(
+            "Number of vertices per random instance "
+            f"(default: {DEFAULT_HAMILTONIAN_PATH_N_VARS})."
+        ),
+    )
+    _add_suite_gen_args(parser)
+    parser.add_argument(
+        "--edge-prob",
+        type=float,
+        default=DEFAULT_HAMILTONIAN_PATH_EDGE_PROB,
+        help=(
+            "Edge probability for random Erdős-Rényi graphs "
+            f"(default: {DEFAULT_HAMILTONIAN_PATH_EDGE_PROB})."
+        ),
+    )
+    parser.add_argument(
+        "--directed",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use directed graphs (default: True, Adleman setting; pass --no-directed for undirected).",
+    )
+    parser.add_argument(
+        "--cycle",
+        action="store_true",
+        help="Require a Hamiltonian cycle instead of a path.",
+    )
+    parser.add_argument(
+        "--pin-endpoints",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Pin start and end vertices "
+            "(default: True for paths, False for --cycle; pass --no-pin-endpoints for free paths)."
+        ),
+    )
+    parser.add_argument(
+        "--planted",
+        action="store_true",
+        help="Generate planted (guaranteed-Hamiltonian) random instances.",
+    )
+
+
 def _gen_3sat(args: argparse.Namespace, name: str | None) -> BenchmarkSuite[Any]:
     return generate_random_3sat_suite(
         n_vars=args.n_vars,
@@ -272,6 +325,22 @@ def _gen_subgraph_iso(
     )
 
 
+def _gen_hamiltonian_path(
+    args: argparse.Namespace, name: str | None
+) -> BenchmarkSuite[Any]:
+    return generate_random_hamiltonian_path_suite(
+        n_vars=args.n_vars,
+        edge_prob=args.edge_prob,
+        n_instances=args.n_instances,
+        seed=args.suite_seed,
+        directed=args.directed,
+        cycle=args.cycle,
+        pin_endpoints=args.pin_endpoints,
+        planted=args.planted,
+        name=name,
+    )
+
+
 _PROBLEM_SPECS: dict[str, _ProblemCLISpec] = {
     "3sat": _ProblemCLISpec(
         name="3sat",
@@ -312,6 +381,14 @@ _PROBLEM_SPECS: dict[str, _ProblemCLISpec] = {
         default_decoder="final_argmax",
         add_gen_args=_add_subgraph_iso_args,
         generate_suite=_gen_subgraph_iso,
+    ),
+    "hamiltonian_path": _ProblemCLISpec(
+        name="hamiltonian_path",
+        help="Hamiltonian Path / Cycle (defaults to Adleman's directed pinned-endpoint path).",
+        problem_cls=HamiltonianPathProblem,
+        default_decoder="final_argmax",
+        add_gen_args=_add_hamiltonian_path_args,
+        generate_suite=_gen_hamiltonian_path,
     ),
 }
 

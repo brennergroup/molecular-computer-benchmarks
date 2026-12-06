@@ -18,6 +18,7 @@ from mcb.evaluation.metrics import build_instance_report
 from mcb.io.serialization import to_jsonable
 from mcb.problems.base import Problem, ProblemInstance, ReadoutSpec
 from mcb.problems.graph_coloring import GraphColoringInstance
+from mcb.problems.hamiltonian_path import HamiltonianPathInstance
 from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import (
     SAT3Instance,
@@ -697,7 +698,7 @@ def check_problem_contract(
     if valid_assignments is None:
         if isinstance(instance, (SAT3Instance, XORSAT3Instance, MaxCutInstance)):
             assigns = jnp.zeros((3, instance.n_vars), dtype=jnp.bool_)
-        elif isinstance(instance, GraphColoringInstance):
+        elif isinstance(instance, (GraphColoringInstance, HamiltonianPathInstance)):
             assigns = jnp.zeros((3, instance.n_vars), dtype=jnp.int32)
         elif isinstance(instance, SubgraphIsoInstance):
             assigns = jnp.zeros((3, instance.n_pattern), dtype=jnp.int32)

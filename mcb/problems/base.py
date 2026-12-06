@@ -338,11 +338,33 @@ def _validate_seed(seed: Any) -> int:
     return int(seed)
 
 
-def _validate_undirected_edges(edges: Any, n_vars: int) -> np.ndarray:
-    """Validate and canonicalize an undirected graph edge list to read-only ``int32``.
+def _validate_bool_flag(value: Any, *, name: str) -> bool:
+    """Validate that ``value`` is a Python ``bool``."""
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a bool, got {type(value).__name__}")
+    return value
+
+
+def _edges_to_adj_matrix(
+    n_nodes: int, edges: np.ndarray, *, directed: bool = False
+) -> np.ndarray:
+    """Convert an ``(n_edges, 2)`` edge list into a boolean adjacency matrix."""
+    adj = np.zeros((n_nodes, n_nodes), dtype=np.bool_)
+    if edges.shape[0] > 0:
+        u = edges[:, 0]
+        v = edges[:, 1]
+        adj[u, v] = True
+        if not directed:
+            adj[v, u] = True
+    return adj
+
+
+def _validate_graph_edges(edges: Any, n_vars: int, *, directed: bool) -> np.ndarray:
+    """Validate and canonicalize a graph edge list to read-only ``int32``.
 
     Each edge ``(u, v)`` is validated in ``int64`` to satisfy ``0 <= u, v < n_vars``
-    and ``u != v``, sorted to ``(min(u, v), max(u, v))``, and checked for duplicates.
+    and ``u != v``, checked for duplicates, and (when ``directed=False``) sorted to
+    ``(min(u, v), max(u, v))``.
     """
     raw = np.asarray(edges)
     if raw.ndim != 2 or raw.shape[1] != 2:
@@ -355,13 +377,27 @@ def _validate_undirected_edges(edges: Any, n_vars: int) -> np.ndarray:
             raise ValueError(f"All edge endpoints must satisfy 0 <= v < {n_vars}")
         if np.any(raw_i64[:, 0] == raw_i64[:, 1]):
             raise ValueError("Graph edges cannot contain self-loops")
-        arr = np.sort(raw_i64, axis=1).astype(np.int32, copy=True)
+        arr = (
+            raw_i64.astype(np.int32, copy=True)
+            if directed
+            else np.sort(raw_i64, axis=1).astype(np.int32, copy=True)
+        )
         if np.unique(arr, axis=0).shape[0] != arr.shape[0]:
             raise ValueError("Graph edges must not contain duplicate edges")
     else:
         arr = np.empty((0, 2), dtype=np.int32)
     arr.flags.writeable = False
     return arr
+
+
+def _validate_undirected_edges(edges: Any, n_vars: int) -> np.ndarray:
+    """Validate and canonicalize an undirected graph edge list to read-only ``int32``."""
+    return _validate_graph_edges(edges, n_vars, directed=False)
+
+
+def _validate_directed_edges(edges: Any, n_vars: int) -> np.ndarray:
+    """Validate a directed graph edge list to read-only ``int32``."""
+    return _validate_graph_edges(edges, n_vars, directed=True)
 
 
 __all__ = [

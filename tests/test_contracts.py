@@ -39,6 +39,8 @@ from mcb.problems import (
     BenchmarkSuite,
     GraphColoringInstance,
     GraphColoringProblem,
+    HamiltonianPathInstance,
+    HamiltonianPathProblem,
     MaxCutInstance,
     MaxCutProblem,
     OneHotReadout,
@@ -82,6 +84,7 @@ from tests.fixtures_submissions import (
     InvalidNegativeX0SATCompiler,
     ToyMassActionColoringCompiler,
     ToyMassActionDualRailCompiler,
+    ToyMassActionHamiltonianPathCompiler,
     ToyMassActionSATCompiler,
     ToyMassActionSubgraphIsoCompiler,
 )
@@ -478,6 +481,20 @@ class TestBuiltinsAndExamplesPassContracts:
         si_system = ToyMassActionSubgraphIsoCompiler().build(si_inst)
         check_problem_contract(si_problem, si_inst, si_system)
         assert isinstance(si_system.readout, OneHotReadout)
+
+        hp_problem = HamiltonianPathProblem()
+        hp_inst = HamiltonianPathInstance(
+            "contract_hp",
+            3,
+            np.array([[0, 1], [1, 2]], dtype=np.int32),
+            directed=True,
+            cycle=False,
+            start=0,
+            end=2,
+        )
+        hp_system = ToyMassActionHamiltonianPathCompiler().build(hp_inst)
+        check_problem_contract(hp_problem, hp_inst, hp_system)
+        assert isinstance(hp_system.readout, OneHotReadout)
 
         x0_arr = validate_system(gc_system, gc_problem, gc_inst)
         res_traj, _ = simulate_system(

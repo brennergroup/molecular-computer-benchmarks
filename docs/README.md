@@ -14,7 +14,7 @@
 | :--- | :--- |
 | `mcb/types.py` | Immutable configs, system container, batch results, and report dataclasses |
 | `mcb/submissions/` | `Submission`, `NetworkSubmission`, `FunctionSubmission`, dynamic `load_submission` |
-| `mcb/problems/` | `Problem`, `ProblemInstance`, `ReadoutSpec`, `BenchmarkSuite`, 3-SAT, 3-XORSAT, Max-Cut, Graph Coloring, Subgraph Isomorphism |
+| `mcb/problems/` | `Problem`, `ProblemInstance`, `ReadoutSpec`, `BenchmarkSuite`, 3-SAT, 3-XORSAT, Max-Cut, Graph Coloring, Subgraph Isomorphism, Hamiltonian Path |
 | `mcb/validation/` | Structural, propensity, readout, and resource-limit checks (`validate_system`) |
 | `mcb/simulation/` | `DirectMethod` JAX runner (`simulate_system` with `vmap` + chunking) |
 | `mcb/decoding/` | `Decoder`, `SoftDecoder`, `Discretizer`, binary & categorical decoders, and registry |

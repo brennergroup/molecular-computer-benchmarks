@@ -13,6 +13,7 @@ import numpy as np
 
 from mcb.problems.base import BenchmarkSuite, ProblemInstance
 from mcb.problems.graph_coloring import GraphColoringInstance
+from mcb.problems.hamiltonian_path import HamiltonianPathInstance
 from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import SAT3Instance
 from mcb.problems.subgraph_iso import SubgraphIsoInstance
@@ -116,6 +117,19 @@ def _require_bool_field(
     if not isinstance(val, bool):
         raise TypeError(
             f"Suite file {path} instances[{idx}].{key} must be a bool, got {val!r}"
+        )
+    return val
+
+
+def _require_optional_int_field(
+    item: dict[str, Any], key: str, path: str | Path, idx: int
+) -> int | None:
+    val = item[key]
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise TypeError(
+            f"Suite file {path} instances[{idx}].{key} must be an integer or null, got {val!r}"
         )
     return val
 
@@ -308,6 +322,40 @@ def _deserialize_subgraph_iso_instance(
     )
 
 
+def _serialize_hamiltonian_path_instance(
+    inst: HamiltonianPathInstance,
+) -> dict[str, Any]:
+    return {
+        "instance_id": inst.instance_id,
+        "n_vars": int(inst.n_vars),
+        "edges": inst.edges.tolist(),
+        "directed": bool(inst.directed),
+        "cycle": bool(inst.cycle),
+        "start": inst.start,
+        "end": inst.end,
+    }
+
+
+def _deserialize_hamiltonian_path_instance(
+    item: dict[str, Any], path: str | Path, idx: int
+) -> HamiltonianPathInstance:
+    _require_keys(
+        item,
+        ("instance_id", "n_vars", "edges", "directed", "cycle", "start", "end"),
+        path,
+        idx,
+    )
+    return HamiltonianPathInstance(
+        instance_id=_require_str_field(item, "instance_id", path, idx),
+        n_vars=_require_int_field(item, "n_vars", path, idx),
+        edges=_require_edges_field(item, "edges", path, idx),
+        directed=_require_bool_field(item, "directed", path, idx),
+        cycle=_require_bool_field(item, "cycle", path, idx),
+        start=_require_optional_int_field(item, "start", path, idx),
+        end=_require_optional_int_field(item, "end", path, idx),
+    )
+
+
 _CodecEntry = tuple[
     type[ProblemInstance],
     Callable[[Any], dict[str, Any]],
@@ -335,6 +383,11 @@ _INSTANCE_CODECS: dict[str, _CodecEntry] = {
         SubgraphIsoInstance,
         _serialize_subgraph_iso_instance,
         _deserialize_subgraph_iso_instance,
+    ),
+    "hamiltonian_path": (
+        HamiltonianPathInstance,
+        _serialize_hamiltonian_path_instance,
+        _deserialize_hamiltonian_path_instance,
     ),
 }
 

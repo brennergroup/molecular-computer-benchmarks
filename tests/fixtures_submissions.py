@@ -10,6 +10,7 @@ import stochastix as stx
 
 from mcb.problems.base import DualRailReadout, OneHotReadout
 from mcb.problems.graph_coloring import GraphColoringInstance
+from mcb.problems.hamiltonian_path import HamiltonianPathInstance
 from mcb.problems.maxcut import MaxCutInstance
 from mcb.problems.sat3 import SAT3Instance, SAT3Readout
 from mcb.problems.subgraph_iso import SubgraphIsoInstance
@@ -301,6 +302,39 @@ class ToyMassActionSubgraphIsoCompiler(Submission[SubgraphIsoInstance, OneHotRea
             for t_idx in range(instance.n_target):
                 src = group[t_idx]
                 dst = group[(t_idx + 1) % instance.n_target]
+                reactions.append(
+                    stx.Reaction(f"{src} -> {dst}", stx.kinetics.MassAction(k=1.0))
+                )
+                x0[src] = 4.0
+        return MolecularSystem(
+            network=stx.ReactionNetwork(reactions),
+            x0=x0,
+            readout=OneHotReadout(var_species=groups),
+        )
+
+
+class ToyMassActionHamiltonianPathCompiler(
+    Submission[HamiltonianPathInstance, OneHotReadout]
+):
+    """Reversible cyclic MassAction compiler for Hamiltonian Path instances."""
+
+    def __init__(self, name: str = "toy_hamiltonian_path") -> None:
+        self.name = name
+
+    def build(
+        self, instance: HamiltonianPathInstance
+    ) -> MolecularSystem[OneHotReadout]:
+        """Compile a Hamiltonian Path instance into cyclic vertex species per step."""
+        groups = tuple(
+            tuple(f"s{t}_v{v}" for v in range(instance.n_vars))
+            for t in range(instance.n_vars)
+        )
+        reactions: list[stx.Reaction] = []
+        x0: dict[str, float] = {}
+        for group in groups:
+            for v_idx in range(instance.n_vars):
+                src = group[v_idx]
+                dst = group[(v_idx + 1) % instance.n_vars]
                 reactions.append(
                     stx.Reaction(f"{src} -> {dst}", stx.kinetics.MassAction(k=1.0))
                 )

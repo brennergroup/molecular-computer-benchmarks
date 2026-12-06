@@ -20,6 +20,12 @@ from .graph_coloring import (
     generate_random_graph_coloring_instance,
     generate_random_graph_coloring_suite,
 )
+from .hamiltonian_path import (
+    HamiltonianPathInstance,
+    HamiltonianPathProblem,
+    generate_random_hamiltonian_path_instance,
+    generate_random_hamiltonian_path_suite,
+)
 from .maxcut import (
     MaxCutInstance,
     MaxCutProblem,
@@ -54,6 +60,8 @@ __all__ = [
     "DualRailReadout",
     "GraphColoringInstance",
     "GraphColoringProblem",
+    "HamiltonianPathInstance",
+    "HamiltonianPathProblem",
     "MaxCutInstance",
     "MaxCutProblem",
     "OneHotReadout",
@@ -74,6 +82,8 @@ __all__ = [
     "generate_random_3xorsat_suite",
     "generate_random_graph_coloring_instance",
     "generate_random_graph_coloring_suite",
+    "generate_random_hamiltonian_path_instance",
+    "generate_random_hamiltonian_path_suite",
     "generate_random_maxcut_instance",
     "generate_random_maxcut_suite",
     "generate_random_subgraph_iso_instance",

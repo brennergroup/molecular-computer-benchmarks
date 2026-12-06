@@ -23,6 +23,7 @@ All user-facing extension points are plain `abc.ABC` classes (avoiding JAX PyTre
   - **Max-Cut (`maxcut`):** `MaxCutProblem`, `MaxCutInstance`, `exact_max_cut_value`, `generate_random_maxcut_instance`, `generate_random_maxcut_suite`.
   - **Graph k-Coloring (`graph_coloring`):** `GraphColoringProblem`, `GraphColoringInstance`, `generate_random_graph_coloring_instance`, `generate_random_graph_coloring_suite`.
   - **Subgraph Isomorphism (`subgraph_iso`):** `SubgraphIsoProblem`, `SubgraphIsoInstance` (non-induced and `induced=True`), `generate_random_subgraph_iso_instance`, `generate_random_subgraph_iso_suite`.
+  - **Hamiltonian Path / Cycle (`hamiltonian_path`):** `HamiltonianPathProblem`, `HamiltonianPathInstance` (Adleman defaults: `directed=True`, `cycle=False`, pinned `start`/`end`), `generate_random_hamiltonian_path_instance`, `generate_random_hamiltonian_path_suite`.
 
 ## Decoders & Discretizers (`mcb.decoding`)
 

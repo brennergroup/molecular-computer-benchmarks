@@ -820,6 +820,110 @@ class TestCLIIntegration:
         assert "'subgraph_iso' suite" in out_dry
         assert "decoder='final_argmax'" in out_dry
 
+    def test_cli_hamiltonian_path_generate_eval_and_toggles(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        # Default Adleman setting
+        hp_suite_path = tmp_path / "hp_suite.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "hamiltonian_path",
+            "--n-vars",
+            "4",
+            "--planted",
+            "--n-instances",
+            "2",
+            "--suite-seed",
+            "3",
+            "--output",
+            str(hp_suite_path),
+        )
+        assert rc == 0, err
+        loaded = load_suite(hp_suite_path)
+        assert loaded.problem_name == "hamiltonian_path"
+        assert loaded.metadata["directed"] is True
+        assert loaded.metadata["cycle"] is False
+        assert loaded.metadata["pin_endpoints"] is True
+        assert loaded.metadata["planted"] is True
+
+        # Undirected cycle toggle works cleanly without --no-pin-endpoints
+        hp_cyc_path = tmp_path / "hp_cyc.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "generate-suite",
+            "hamiltonian_path",
+            "--n-vars",
+            "4",
+            "--no-directed",
+            "--cycle",
+            "--n-instances",
+            "1",
+            "--output",
+            str(hp_cyc_path),
+        )
+        assert rc == 0, err
+        cyc_loaded = load_suite(hp_cyc_path)
+        assert cyc_loaded.metadata["directed"] is False
+        assert cyc_loaded.metadata["cycle"] is True
+        assert cyc_loaded.metadata["pin_endpoints"] is False
+
+        # Eval saved suite infers problem & final_argmax
+        hp_rep = tmp_path / "hp_report.json"
+        rc, _, err = _run_mcb(
+            capsys,
+            "eval",
+            "suite",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionHamiltonianPathCompiler",
+            "--suite-file",
+            str(hp_suite_path),
+            "--n-replicates",
+            "3",
+            "--T",
+            "1.0",
+            "--max-steps",
+            "50",
+            "--output",
+            str(hp_rep),
+            "--quiet",
+        )
+        assert rc == 0, err
+        hp_dict = load_report_dict(hp_rep)
+        assert hp_dict["problem_name"] == "hamiltonian_path"
+        assert hp_dict["decoder_name"] == "final_argmax"
+
+        # Dry run on inline hamiltonian_path target
+        rc_dry, out_dry, err_dry = _run_mcb(
+            capsys,
+            "eval",
+            "hamiltonian_path",
+            "--submission",
+            "tests/fixtures_submissions.py:ToyMassActionHamiltonianPathCompiler",
+            "--n-vars",
+            "4",
+            "--no-pin-endpoints",
+            "--n-instances",
+            "1",
+            "--dry-run",
+        )
+        assert rc_dry == 0, err_dry
+        assert "'hamiltonian_path' suite" in out_dry
+        assert "decoder='final_argmax'" in out_dry
+
+        # Reject incompatible --cycle --pin-endpoints combination
+        rc_bad, _, err_bad = _run_mcb(
+            capsys,
+            "generate-suite",
+            "hamiltonian_path",
+            "--cycle",
+            "--pin-endpoints",
+            "--output",
+            str(tmp_path / "bad_cyc.json"),
+        )
+        assert rc_bad != 0
+        assert "pin_endpoints=True" in err_bad
+
     @pytest.mark.parametrize(
         "bad_argv",
         [
@@ -879,6 +983,14 @@ class TestCLIIntegration:
                 "generate-suite",
                 "subgraph_iso",
                 "--n-vars",
+                "4",
+                "--output",
+                "out.json",
+            ],
+            [
+                "generate-suite",
+                "hamiltonian_path",
+                "--n-pattern",
                 "4",
                 "--output",
                 "out.json",

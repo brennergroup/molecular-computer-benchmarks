@@ -17,6 +17,8 @@ from .base import (
     OneHotReadout,
     Problem,
     ProblemInstance,
+    _edges_to_adj_matrix,
+    _validate_bool_flag,
     _validate_edge_prob,
     _validate_instance_id,
     _validate_int_ge,
@@ -28,12 +30,6 @@ from .base import (
 
 DEFAULT_SUBGRAPH_ISO_PATTERN_EDGE_PROB: float = 0.5
 DEFAULT_SUBGRAPH_ISO_TARGET_EDGE_PROB: float = 0.5
-
-
-def _validate_bool_flag(value: Any, *, name: str) -> bool:
-    if not isinstance(value, bool):
-        raise TypeError(f"{name} must be a bool, got {type(value).__name__}")
-    return value
 
 
 def _validate_graph_sizes(n_pattern: Any, n_target: Any) -> tuple[int, int]:
@@ -92,16 +88,6 @@ class SubgraphIsoInstance(ProblemInstance):
             "n_target_edges": self.n_target_edges,
             "induced": self.induced,
         }
-
-
-def _edges_to_adj_matrix(n_nodes: int, edges: np.ndarray) -> np.ndarray:
-    adj = np.zeros((n_nodes, n_nodes), dtype=np.bool_)
-    if edges.shape[0] > 0:
-        u = edges[:, 0]
-        v = edges[:, 1]
-        adj[u, v] = True
-        adj[v, u] = True
-    return adj
 
 
 class SubgraphIsoProblem(Problem[SubgraphIsoInstance, jax.Array, OneHotReadout]):
